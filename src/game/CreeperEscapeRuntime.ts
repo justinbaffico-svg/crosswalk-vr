@@ -6,6 +6,7 @@ const BLOCK_LEN = 46; // meters per city block (32m sidewalk + 14m cross-street)
 const ROAD_WIDTH = 14;
 const ROAD_CENTER_OFFSET = 39; // cross-street center relative to block start (-Z)
 const CURB_OFFSET = ROAD_CENTER_OFFSET - ROAD_WIDTH / 2 - 0.8; // 31.2m into block
+const SPOT_OFFSET = CURB_OFFSET - 10.5; // 20.7m into block: "Find the Crosswalk" decision spot
 const FAR_CURB_OFFSET = ROAD_CENTER_OFFSET + ROAD_WIDTH / 2 + 1.2; // 47.2m (onto next block's sidewalk)
 
 const BUILDING_CATALOG: Array<{ mesh: string; mat: string; halfX: number }> = [
@@ -38,6 +39,7 @@ interface CityBlock {
   farCurbZ: number;
   roadCenterZ: number;
   group: THREE.Group;
+  crosswalkHitTarget: THREE.Mesh;
   buttonSphere: THREE.Mesh;
   buttonHitTargets: THREE.Object3D[];
   buttonMat: THREE.MeshStandardMaterial;
@@ -430,13 +432,20 @@ export class CreeperEscapeRuntime {
       group.add(dash);
     }
 
-    // 4. Zebra crosswalk stripes right across the center!
+    // 4. Zebra crosswalk stripes right across the center + generous raycast hit target!
     const cwGeo = new THREE.PlaneGeometry(6.8, ROAD_WIDTH - 0.8);
     cwGeo.rotateX(-Math.PI / 2);
     const cw = new THREE.Mesh(cwGeo, this.crossingMat);
     cw.position.set(0, 0.04, roadCenterZ);
     group.add(cw);
     this.ownedDisposables.push(cwGeo);
+
+    const cwHitGeo = new THREE.BoxGeometry(8.5, 2.8, ROAD_WIDTH + 3.0);
+    const cwHitMat = new THREE.MeshBasicMaterial({ visible: false });
+    const crosswalkHitTarget = new THREE.Mesh(cwHitGeo, cwHitMat);
+    crosswalkHitTarget.position.set(0, 1.3, roadCenterZ);
+    group.add(crosswalkHitTarget);
+    this.ownedDisposables.push(cwHitGeo, cwHitMat);
 
     // 5. Real Crosswalk VR buildings lining both sides of the sidewalk block!
     const seedBase = Math.abs(blockIndex * 17 + 5);
@@ -540,6 +549,7 @@ export class CreeperEscapeRuntime {
       farCurbZ,
       roadCenterZ,
       group,
+      crosswalkHitTarget,
       buttonSphere,
       buttonHitTargets: [housing, buttonSphere],
       buttonMat,
@@ -581,12 +591,24 @@ export class CreeperEscapeRuntime {
     }
   }
 
+  public getDecisionSpotZ(blockIndex: number): number {
+    return -blockIndex * BLOCK_LEN - SPOT_OFFSET;
+  }
+
   public getCurbZ(blockIndex: number): number {
     return -blockIndex * BLOCK_LEN - CURB_OFFSET;
   }
 
   public getFarCurbZ(blockIndex: number): number {
     return -blockIndex * BLOCK_LEN - FAR_CURB_OFFSET;
+  }
+
+  public raycastActiveCrosswalk(camera: THREE.Camera, blockIndex: number): boolean {
+    const b = this.getBlock(blockIndex);
+    if (!b) return false;
+    this.raycaster.setFromCamera(this.centerNdc, camera);
+    this.raycaster.far = 45;
+    return this.raycaster.intersectObject(b.crosswalkHitTarget, false).length > 0;
   }
 
   public setBlockButtonPressed(blockIndex: number, pressed: boolean): void {

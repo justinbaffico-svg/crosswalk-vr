@@ -166,7 +166,7 @@ export interface SavedProgress {
 }
 
 export interface CreeperHudState {
-  phase: 'running' | 'at_curb' | 'crossing' | 'failed';
+  phase: 'auto_walk' | 'find_crosswalk' | 'at_curb' | 'crossing' | 'failed';
   intersectionsCleared: number;
   bestIntersections: number;
   creeperDistance: number; // meters behind player
@@ -248,7 +248,6 @@ export interface HudCallbacks {
   onAudioChange: (partial: Partial<AudioSettings>) => void;
   onActionTrigger: () => void;
   onCreeperGlance: (dir: 'left' | 'right') => void;
-  onCreeperSprint: (active: boolean) => void;
   onReplayRun: () => void;
   onResetProgress: () => void;
 }

@@ -90,9 +90,9 @@ const template = `
           <div id="cs-cross" class="creeper-step">4. Cross Safe</div>
         </div>
         <div class="creeper-controls">
-          <button id="creeper-left" class="creeper-glance">◀ Look Left (A)</button>
-          <button id="creeper-act" class="creeper-action">SPRINT (Hold Space)</button>
-          <button id="creeper-right" class="creeper-glance">Look Right (D) ▶</button>
+          <button id="creeper-left" class="creeper-glance">◀ Look Left</button>
+          <button id="creeper-act" class="creeper-action">Auto-Walking…</button>
+          <button id="creeper-right" class="creeper-glance">Look Right ▶</button>
         </div>
       </div>
       <div id="toast" role="status" hidden></div>
@@ -197,14 +197,6 @@ export class HudOverlay {
         action();
       });
     }
-
-    // Hold-to-sprint support on Creeper main action button
-    const creeperAct = el['creeper-act'];
-    creeperAct.addEventListener('pointerdown', () => callbacks.onCreeperSprint(true));
-    const endSprint = () => callbacks.onCreeperSprint(false);
-    creeperAct.addEventListener('pointerup', endSprint);
-    creeperAct.addEventListener('pointercancel', endSprint);
-    creeperAct.addEventListener('pointerleave', endSprint);
 
     for (const [id, field] of [['Music', 'musicVolume'], ['SFX', 'sfxVolume']] as const) {
       const slider = el[id] as HTMLInputElement;
@@ -375,24 +367,34 @@ export class HudOverlay {
       setClass(el['creeper-right'], 'creeper-glance' + (needRight ? ' highlight' : ''));
 
       const actBtn = el['creeper-act'];
-      if (creeper.phase === 'running') {
-        label(actBtn, 'HOLD TO SPRINT (Space)');
+      if (creeper.phase === 'auto_walk') {
+        label(actBtn, 'AUTO-WALKING…');
         setClass(actBtn, 'creeper-action');
+        actBtn.toggleAttribute('disabled', true);
+      } else if (creeper.phase === 'find_crosswalk') {
+        label(actBtn, 'TAP CROSSWALK (Click / Space)');
+        setClass(actBtn, 'creeper-action warn-btn');
+        actBtn.toggleAttribute('disabled', false);
       } else if (creeper.phase === 'crossing') {
         label(actBtn, 'CROSSING…');
         setClass(actBtn, 'creeper-action');
+        actBtn.toggleAttribute('disabled', true);
       } else if (!creeper.buttonPressed) {
-        label(actBtn, 'PRESS BUTTON (Space)');
+        label(actBtn, 'PRESS BUTTON (Click / Space)');
         setClass(actBtn, 'creeper-action warn-btn');
+        actBtn.toggleAttribute('disabled', false);
       } else if (creeper.canCrossNow) {
-        label(actBtn, 'CROSS NOW! (Space)');
+        label(actBtn, 'CROSS NOW! (Click / Space)');
         setClass(actBtn, 'creeper-action');
+        actBtn.toggleAttribute('disabled', false);
       } else if (!creeper.walkLightOn) {
         label(actBtn, 'WAIT FOR WALK (or Risk It!)');
         setClass(actBtn, 'creeper-action danger-btn');
+        actBtn.toggleAttribute('disabled', false);
       } else {
         label(actBtn, 'LOOK L·R·L FIRST (or Risk It!)');
         setClass(actBtn, 'creeper-action danger-btn');
+        actBtn.toggleAttribute('disabled', false);
       }
     }
 

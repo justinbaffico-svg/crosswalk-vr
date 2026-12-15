@@ -114,7 +114,7 @@ export class GameController {
   // Creeper Escape state
   private creeperState: CreeperHudState | null = null;
   private creeperActiveBlock = 0;
-  private creeperSprintHeld = false;
+  private creeperFoundCrosswalk = false;
   private creeperRunBob = 0;
   private creeperPauseTimer = 0;
   private creeperHissCooldown = 0;
@@ -134,7 +134,6 @@ export class GameController {
 
   private audioSettings: AudioSettings;
   private onKeyDownBound: (e: KeyboardEvent) => void;
-  private onKeyUpBound: (e: KeyboardEvent) => void;
   private onResizeBound: () => void;
 
   constructor(canvasHost: HTMLElement, hudRoot: HTMLElement) {
@@ -231,9 +230,6 @@ export class GameController {
       },
       onActionTrigger: () => this.handleActionTrigger(),
       onCreeperGlance: (dir) => this.handleCreeperGlance(dir),
-      onCreeperSprint: (active) => {
-        this.creeperSprintHeld = active;
-      },
       onReplayRun: () => {
         if (this.lastRunMode === 'creeper') {
           void this.startCreeperEscape();
@@ -251,10 +247,8 @@ export class GameController {
     this.hud = new HudOverlay(hudRoot, callbacks);
 
     this.onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
-    this.onKeyUpBound = (e: KeyboardEvent) => this.handleKeyUp(e);
     this.onResizeBound = () => this.renderer.resize();
     window.addEventListener('keydown', this.onKeyDownBound);
-    window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('resize', this.onResizeBound);
 
     // Expose lightweight debug/QA handle for browser testing
@@ -265,6 +259,8 @@ export class GameController {
       creeperGlance: (dir: 'left' | 'right') => this.handleCreeperGlance(dir),
       creeperWarpToCurb: () => {
         if (this.creeperRuntime && this.creeperState) {
+          this.creeperFoundCrosswalk = true;
+          this.creeperState.phase = 'auto_walk';
           this.playerPos.z = this.creeperRuntime.getCurbZ(this.creeperActiveBlock) + 0.1;
         }
       },
@@ -333,7 +329,7 @@ export class GameController {
       this.creeperRuntime = null;
     }
     this.creeperState = null;
-    this.creeperSprintHeld = false;
+    this.creeperFoundCrosswalk = false;
     this.creeperGlanceYaw = 0;
     this.creeperGlanceTarget = 0;
     this.creeperGlanceHold = 0;
@@ -448,6 +444,7 @@ export class GameController {
     this.headTracker.setEnabled(true);
 
     this.creeperActiveBlock = 0;
+    this.creeperFoundCrosswalk = false;
     this.creeperRunBob = 0;
     this.creeperPauseTimer = 0;
     this.creeperHissCooldown = 0;
@@ -457,11 +454,11 @@ export class GameController {
     this.creeperAmbushReason = null;
 
     this.creeperState = {
-      phase: 'running',
+      phase: 'auto_walk',
       intersectionsCleared: 0,
       bestIntersections: this.progress.loadProgress().creeperBest,
-      creeperDistance: 24,
-      creeperDanger: 0.1,
+      creeperDistance: 16,
+      creeperDanger: 0.3,
       buttonPressed: false,
       walkLightOn: false,
       lightCountdown: 0,
@@ -471,7 +468,7 @@ export class GameController {
     };
 
     this.screen = 'playing';
-    this.showFeedback('Creepers behind you! Sprint to the crosswalk!', 'warn', 2.4);
+    this.showFeedback('Creepers behind you! Auto-walking to the crosswalk…', 'warn', 2.2);
     this.syncHud();
   }
 
@@ -703,33 +700,9 @@ export class GameController {
 
     if (this.screen !== 'playing' || this.paused) return;
 
-    // Creeper Escape quick controls (no physical head tracking required!)
-    if (this.mode === 'creeper' && this.creeperState) {
-      if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
-        e.preventDefault();
-        if (!e.repeat) this.handleCreeperGlance('left');
-        return;
-      }
-      if (e.code === 'KeyD' || e.code === 'ArrowRight') {
-        e.preventDefault();
-        if (!e.repeat) this.handleCreeperGlance('right');
-        return;
-      }
-      if (e.code === 'KeyW' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-        this.creeperSprintHeld = true;
-        return;
-      }
-      if (e.code === 'Space' || e.code === 'Enter') {
-        e.preventDefault();
-        this.creeperSprintHeld = true;
-        if (!e.repeat) this.handleActionTrigger();
-        return;
-      }
-    }
-
     if (e.code === 'Space' || e.code === 'Enter') {
       e.preventDefault();
-      this.handleActionTrigger();
+      if (!e.repeat) this.handleActionTrigger();
     } else if (e.code === 'KeyR') {
       e.preventDefault();
       this.creeperGlanceYaw = 0;
@@ -743,12 +716,6 @@ export class GameController {
     } else if (e.code === 'KeyL' && this.headTracker.getMode() === 'mouse') {
       e.preventDefault();
       this.headTracker.togglePointerLock();
-    }
-  }
-
-  private handleKeyUp(e: KeyboardEvent): void {
-    if (e.code === 'Space' || e.code === 'KeyW' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
-      this.creeperSprintHeld = false;
     }
   }
 
@@ -822,8 +789,21 @@ export class GameController {
     const cs = this.creeperState;
     if (!cr || !cs) return;
 
-    if (cs.phase === 'running') {
-      // Quick tap while running gives a short sprint feel
+    if (cs.phase === 'auto_walk' || cs.phase === 'crossing') {
+      return;
+    }
+
+    // Decision spot before the curb: Find the Crosswalk!
+    if (cs.phase === 'find_crosswalk') {
+      if (cr.raycastActiveCrosswalk(this.camera, this.creeperActiveBlock)) {
+        this.creeperFoundCrosswalk = true;
+        cs.phase = 'auto_walk';
+        this.audio.playButtonClick();
+        this.showFeedback('Crosswalk spotted! Walking to the curb…', 'success', 1.4);
+        this.syncHud();
+      } else {
+        this.showFeedback('Look at the white crosswalk stripes ahead, then click / tap!', 'warn', 1.8);
+      }
       return;
     }
 
@@ -964,8 +944,12 @@ export class GameController {
       }
     }
 
-    // Reticle highlight if aiming directly at the yellow button pole
-    if (cs.phase === 'at_curb' && !cs.buttonPressed) {
+    // Reticle highlight when aiming at the crosswalk or the yellow button pole
+    if (cs.phase === 'find_crosswalk') {
+      const hitCw = cr.raycastActiveCrosswalk(this.camera, this.creeperActiveBlock);
+      this.reticleHover = hitCw;
+      this.reticleLabel = hitCw ? 'Crosswalk — Click / Tap' : '';
+    } else if (cs.phase === 'at_curb' && !cs.buttonPressed) {
       const hitBtn = cr.raycastActiveButton(this.camera, this.creeperActiveBlock);
       this.reticleHover = hitBtn;
       this.reticleLabel = hitBtn ? 'Press Crosswalk Button' : '';
@@ -974,15 +958,21 @@ export class GameController {
       this.reticleLabel = '';
     }
 
-    // Advance player depending on phase
+    // Auto-walk along sidewalk to the next decision point (zero manual character movement!)
+    const spotZ = cr.getDecisionSpotZ(this.creeperActiveBlock);
     const curbZ = cr.getCurbZ(this.creeperActiveBlock);
     const farCurbZ = cr.getFarCurbZ(this.creeperActiveBlock);
 
-    if (cs.phase === 'running') {
-      const runSpd = this.creeperSprintHeld ? 11.5 : 7.8;
-      this.playerPos.z -= runSpd * rawDt;
-      this.creeperRunBob += rawDt * (this.creeperSprintHeld ? 14 : 10);
-      if (this.playerPos.z <= curbZ) {
+    if (cs.phase === 'auto_walk') {
+      const autoWalkSpd = 9.2;
+      this.playerPos.z -= autoWalkSpd * rawDt;
+      this.creeperRunBob += rawDt * 12;
+
+      if (!this.creeperFoundCrosswalk && this.playerPos.z <= spotZ) {
+        this.playerPos.z = spotZ;
+        cs.phase = 'find_crosswalk';
+        this.showFeedback('Find the crosswalk ahead & click / tap to walk to the curb!', 'info', 2.4);
+      } else if (this.creeperFoundCrosswalk && this.playerPos.z <= curbZ) {
         this.playerPos.z = curbZ;
         cs.phase = 'at_curb';
         cs.buttonPressed = false;
@@ -992,6 +982,8 @@ export class GameController {
         cs.canCrossNow = false;
         this.showFeedback('At the curb! Press Button → Wait for WALK → Look L·R·L!', 'info', 2.4);
       }
+    } else if (cs.phase === 'find_crosswalk') {
+      this.creeperRunBob = 0;
     } else if (cs.phase === 'at_curb') {
       this.creeperRunBob = 0;
       if (cs.buttonPressed && !cs.walkLightOn) {
@@ -1051,19 +1043,21 @@ export class GameController {
           cr.creeperPackZ = this.playerPos.z + 20;
         }
 
-        cs.phase = 'running';
+        this.creeperFoundCrosswalk = false;
+        cs.phase = 'auto_walk';
         cs.buttonPressed = false;
         cs.walkLightOn = false;
         cs.lightCountdown = 0;
         cs.lookStage = 'none';
         cs.canCrossNow = false;
         this.creeperAmbushReason = null;
-        this.showFeedback(`Intersection #${cs.intersectionsCleared} cleared! Keep running!`, 'success', 2.0);
+        this.showFeedback(`Intersection #${cs.intersectionsCleared} cleared! Walking down the sidewalk…`, 'success', 2.0);
       }
     }
 
-    // Update camera height with gentle running bob
-    const bob = cs.phase === 'at_curb' ? 0 : Math.abs(Math.sin(this.creeperRunBob)) * 0.08;
+    // Update camera height with gentle walking bob only while moving
+    const moving = cs.phase === 'auto_walk' || cs.phase === 'crossing';
+    const bob = moving ? Math.abs(Math.sin(this.creeperRunBob)) * 0.08 : 0;
     this.camera.position.set(this.playerPos.x, this.playerPos.y + this.eyeHeight + bob, this.playerPos.z);
 
     // Advance Creepers & world traffic
@@ -1269,14 +1263,16 @@ export class GameController {
     let objectiveHint = '';
     if (isCreeper && this.creeperState) {
       objectiveTitle = 'Creeper Escape';
-      if (this.creeperState.phase === 'running') {
-        objectiveHint = 'Hold Space to sprint! Outrun the Creepers to the next crosswalk';
+      if (this.creeperState.phase === 'auto_walk') {
+        objectiveHint = 'Auto-walking along the sidewalk — use Mouse / WASD / Gyro to look around!';
+      } else if (this.creeperState.phase === 'find_crosswalk') {
+        objectiveHint = 'Aim at the crosswalk ahead and click / tap to walk to the curb!';
       } else if (!this.creeperState.buttonPressed) {
-        objectiveHint = 'Press the crosswalk button (Space / Click) before the Creepers catch up!';
+        objectiveHint = 'Press the crosswalk button (Click / Space) before the Creepers catch up!';
       } else if (!this.creeperState.walkLightOn || this.creeperState.lookStage !== 'done') {
-        objectiveHint = 'Wait for WALK & look Left → Right → Left (A / D or drag) — skip it and face the Creeper Car!';
+        objectiveHint = 'Wait for WALK & look Left → Right → Left (Mouse / WASD / buttons) — skip it and face the Creeper Car!';
       } else {
-        objectiveHint = 'All clear! Time a gap in traffic & press Space to cross!';
+        objectiveHint = 'All clear! Time a gap in traffic & click / Space to cross!';
       }
     } else {
       const meta = SKILL_META[this.currentSkill] ?? { title: '', hint: '', label: '' };
@@ -1322,7 +1318,6 @@ export class GameController {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.onKeyDownBound);
-    window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('resize', this.onResizeBound);
     this.clearActiveRuntimes();
     this.headTracker.dispose();
