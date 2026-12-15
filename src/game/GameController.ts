@@ -4,12 +4,14 @@ import { AudioManager } from '../audio/AudioManager';
 import { HeadTracker } from '../controls/HeadTracker';
 import { CardboardRenderer } from '../render/CardboardRenderer';
 import { HudOverlay } from '../ui/HudOverlay';
+import { CreeperEscapeRuntime } from './CreeperEscapeRuntime';
 import { ProgressStore } from './ProgressStore';
 import { SceneRuntime } from './SceneRuntime';
 import type {
   AppScreen,
   AudioSettings,
   CompiledScene,
+  CreeperHudState,
   HudCallbacks,
   HudState,
   Level4ScanState,
@@ -21,6 +23,7 @@ const LEVEL3_INTERVAL = 5.0; // seconds per signal phase
 const LEVEL4_WINDOW = 3.0; // seconds to complete Left -> Right -> Left
 const ADVANCE_DELAY = 1.6; // seconds after scoring before loading next scenario
 const FAIL_RESET_DELAY = 2.8; // real seconds before retrying Level 5
+const CREEPER_FAIL_DELAY = 2.5; // real seconds before showing Creeper Escape run summary
 
 const SKILL_META: Record<number, { title: string; hint: string; label: string }> = {
   1: {
@@ -69,6 +72,7 @@ export class GameController {
   private readonly camera: THREE.PerspectiveCamera;
 
   private runtime: SceneRuntime | null = null;
+  private creeperRuntime: CreeperEscapeRuntime | null = null;
   private rafId = 0;
   private lastTime = 0;
   private disposed = false;
@@ -102,10 +106,24 @@ export class GameController {
   // Level 4 timed head scan state
   private level4Scan: Level4ScanState | null = null;
 
-  // Level 5 fail/slow-mo state
+  // Level 5 & Creeper Escape fail/slow-mo state
   private failed = false;
   private failTimer = 0;
   private failBanner: string | null = null;
+
+  // Creeper Escape state
+  private creeperState: CreeperHudState | null = null;
+  private creeperActiveBlock = 0;
+  private creeperSprintHeld = false;
+  private creeperRunBob = 0;
+  private creeperPauseTimer = 0;
+  private creeperHissCooldown = 0;
+  private creeperGlanceYaw = 0;
+  private creeperGlanceTarget = 0;
+  private creeperGlanceHold = 0;
+  private creeperAmbushReason: 'light' | 'look' | null = null;
+  private readonly glanceQuat = new THREE.Quaternion();
+  private readonly yAxis = new THREE.Vector3(0, 1, 0);
 
   // Feedback toast & reticle hover
   private feedbackBanner: { text: string; kind: 'success' | 'warn' | 'info' } | null = null;
@@ -116,6 +134,7 @@ export class GameController {
 
   private audioSettings: AudioSettings;
   private onKeyDownBound: (e: KeyboardEvent) => void;
+  private onKeyUpBound: (e: KeyboardEvent) => void;
   private onResizeBound: () => void;
 
   constructor(canvasHost: HTMLElement, hudRoot: HTMLElement) {
@@ -151,6 +170,10 @@ export class GameController {
         this.audio.unlock();
         this.startRun('exam');
       },
+      onSelectCreeperEscape: () => {
+        this.audio.unlock();
+        void this.startCreeperEscape();
+      },
       onSelectSkill: (skill) => {
         this.audio.unlock();
         this.startRun('skill', skill);
@@ -171,6 +194,8 @@ export class GameController {
         void this.handleToggleGyro();
       },
       onRecenter: () => {
+        this.creeperGlanceYaw = 0;
+        this.creeperGlanceTarget = 0;
         this.headTracker.recenter();
         this.showFeedback('View recentered', 'info', 1.2);
       },
@@ -205,8 +230,16 @@ export class GameController {
         this.syncHud();
       },
       onActionTrigger: () => this.handleActionTrigger(),
+      onCreeperGlance: (dir) => this.handleCreeperGlance(dir),
+      onCreeperSprint: (active) => {
+        this.creeperSprintHeld = active;
+      },
       onReplayRun: () => {
-        this.startRun(this.lastRunMode, this.lastRunMode === 'skill' ? this.lastRunSkill : undefined);
+        if (this.lastRunMode === 'creeper') {
+          void this.startCreeperEscape();
+        } else {
+          this.startRun(this.lastRunMode, this.lastRunMode === 'skill' ? this.lastRunSkill : undefined);
+        }
       },
       onResetProgress: () => {
         this.progress.resetProgress();
@@ -218,14 +251,33 @@ export class GameController {
     this.hud = new HudOverlay(hudRoot, callbacks);
 
     this.onKeyDownBound = (e: KeyboardEvent) => this.handleKeyDown(e);
+    this.onKeyUpBound = (e: KeyboardEvent) => this.handleKeyUp(e);
     this.onResizeBound = () => this.renderer.resize();
     window.addEventListener('keydown', this.onKeyDownBound);
+    window.addEventListener('keyup', this.onKeyUpBound);
     window.addEventListener('resize', this.onResizeBound);
 
     // Expose lightweight debug/QA handle for browser testing
     (window as unknown as Record<string, unknown>).__crosswalkVR = {
       getState: () => this.buildHudState(),
       loadScenario: (buildIndex: number) => this.debugLoadScenario(buildIndex),
+      startCreeperEscape: () => this.startCreeperEscape(),
+      creeperGlance: (dir: 'left' | 'right') => this.handleCreeperGlance(dir),
+      creeperWarpToCurb: () => {
+        if (this.creeperRuntime && this.creeperState) {
+          this.playerPos.z = this.creeperRuntime.getCurbZ(this.creeperActiveBlock) + 0.1;
+        }
+      },
+      creeperSetWalkLight: () => {
+        if (this.creeperRuntime && this.creeperState) {
+          this.creeperState.buttonPressed = true;
+          this.creeperState.walkLightOn = true;
+          this.creeperState.lightCountdown = 0;
+          this.creeperRuntime.setBlockButtonPressed(this.creeperActiveBlock, true);
+          this.creeperRuntime.setBlockWalkLight(this.creeperActiveBlock, true);
+          this.syncHud();
+        }
+      },
       setVr: (on: boolean) => {
         this.renderer.setVrEnabled(on);
         this.syncHud();
@@ -238,6 +290,8 @@ export class GameController {
           const [qx, qy, qz, qw] = this.runtime.data.camera.rot;
           const base = new THREE.Quaternion(qx, qy, qz, qw);
           this.headTracker.setBaseOrientation(base.multiply(q));
+        } else if (this.creeperRuntime) {
+          this.headTracker.setBaseOrientation(q);
         }
       },
       triggerAction: () => this.handleActionTrigger(),
@@ -269,6 +323,23 @@ export class GameController {
     }
   }
 
+  private clearActiveRuntimes(): void {
+    if (this.runtime) {
+      this.runtime.dispose();
+      this.runtime = null;
+    }
+    if (this.creeperRuntime) {
+      this.creeperRuntime.dispose();
+      this.creeperRuntime = null;
+    }
+    this.creeperState = null;
+    this.creeperSprintHeld = false;
+    this.creeperGlanceYaw = 0;
+    this.creeperGlanceTarget = 0;
+    this.creeperGlanceHold = 0;
+    this.creeperAmbushReason = null;
+  }
+
   private async loadMenuBackdrop(): Promise<void> {
     const token = ++this.sceneTransitionToken;
     const compiled = await this.assets.loadScene(0);
@@ -281,10 +352,7 @@ export class GameController {
   }
 
   private mountCompiledScene(compiled: CompiledScene): void {
-    if (this.runtime) {
-      this.runtime.dispose();
-      this.runtime = null;
-    }
+    this.clearActiveRuntimes();
     this.runtime = new SceneRuntime(this.assets, compiled);
     this.camera.fov = compiled.camera.fov || 60;
     this.camera.near = 0.1;
@@ -313,7 +381,7 @@ export class GameController {
     }
   }
 
-  private startRun(mode: PlayMode, skill?: number): void {
+  private startRun(mode: 'skill' | 'arcade' | 'exam', skill?: number): void {
     this.mode = mode;
     this.lastRunMode = mode;
     if (mode === 'skill') {
@@ -337,6 +405,74 @@ export class GameController {
     this.audio.stopMenuMusic(500);
 
     void this.loadCurrentQueueScenario();
+  }
+
+  private async startCreeperEscape(): Promise<void> {
+    const token = ++this.sceneTransitionToken;
+    const menuScene = await this.assets.loadScene(0);
+    if (this.disposed || token !== this.sceneTransitionToken) return;
+
+    this.clearActiveRuntimes();
+    this.mode = 'creeper';
+    this.lastRunMode = 'creeper';
+    this.currentSkill = 0;
+    this.currentVariant = 0;
+    this.summary = null;
+    this.paused = false;
+    this.optionsOpen = false;
+    this.failed = false;
+    this.failTimer = 0;
+    this.failBanner = null;
+    this.feedbackBanner = null;
+    this.feedbackTimer = 0;
+    this.level4Scan = null;
+    this.reticleHover = false;
+    this.reticleLabel = '';
+
+    this.audio.stopMenuMusic(400);
+    this.audio.stopCarAudio();
+    this.preloadSceneCarAudio(menuScene);
+
+    this.creeperRuntime = new CreeperEscapeRuntime(this.assets, menuScene);
+    this.camera.fov = 66;
+    this.camera.near = 0.1;
+    this.camera.far = this.creeperRuntime.suggestedFar;
+    this.camera.updateProjectionMatrix();
+
+    this.playerPos.set(0, 0.25, -4);
+    this.eyeHeight = 1.75;
+    this.camera.position.set(0, 2.0, -4);
+    const forward = new THREE.Quaternion();
+    this.camera.quaternion.copy(forward);
+    this.headTracker.setBaseOrientation(forward);
+    this.headTracker.setEnabled(true);
+
+    this.creeperActiveBlock = 0;
+    this.creeperRunBob = 0;
+    this.creeperPauseTimer = 0;
+    this.creeperHissCooldown = 0;
+    this.creeperGlanceYaw = 0;
+    this.creeperGlanceTarget = 0;
+    this.creeperGlanceHold = 0;
+    this.creeperAmbushReason = null;
+
+    this.creeperState = {
+      phase: 'running',
+      intersectionsCleared: 0,
+      bestIntersections: this.progress.loadProgress().creeperBest,
+      creeperDistance: 24,
+      creeperDanger: 0.1,
+      buttonPressed: false,
+      walkLightOn: false,
+      lightCountdown: 0,
+      lookStage: 'none',
+      canCrossNow: false,
+      failReason: null,
+    };
+
+    this.screen = 'playing';
+    this.showFeedback('Creepers behind you! Sprint to the crosswalk!', 'warn', 2.4);
+    this.syncHud();
   }
 
   private async debugLoadScenario(buildIndex: number): Promise<void> {
@@ -464,6 +600,44 @@ export class GameController {
     this.syncHud();
   }
 
+  private async finishCreeperRun(): Promise<void> {
+    const cleared = this.creeperState?.intersectionsCleared ?? 0;
+    const reason = this.creeperState?.failReason;
+    const isNewBest = this.progress.saveCreeperBest(cleared);
+    const best = this.progress.loadProgress().creeperBest;
+
+    let subtitle = `Cleared ${cleared} intersection${cleared === 1 ? '' : 's'} · Best: ${best}`;
+    if (reason === 'creeper_car') {
+      subtitle = `Hit by a Creeper Car! · Best: ${best}`;
+    } else if (reason === 'creeper') {
+      subtitle = `Caught by a Creeper! · Best: ${best}`;
+    } else if (reason === 'car') {
+      subtitle = `Stepped into oncoming traffic! · Best: ${best}`;
+    }
+
+    this.summary = {
+      title: 'Creeper Escape',
+      scorePercent: Math.min(100, cleared * 20),
+      passedCount: cleared,
+      totalCount: Math.max(cleared, best, 1),
+      isNewBest,
+      scoreLabel: `${cleared} Cleared`,
+      subtitle,
+    };
+
+    this.paused = false;
+    this.optionsOpen = false;
+    this.failBanner = null;
+    if (this.headTracker.isPointerLocked()) {
+      this.headTracker.togglePointerLock();
+    }
+    this.audio.stopCarAudio();
+    await this.loadMenuBackdrop();
+    this.screen = 'run_summary';
+    this.audio.playMenuMusic();
+    this.syncHud();
+  }
+
   private async handleToggleGyro(): Promise<void> {
     if (this.headTracker.getMode() === 'gyro') {
       this.headTracker.disableGyro();
@@ -479,6 +653,36 @@ export class GameController {
     } else {
       this.showFeedback('No gyroscope sensor detected — drag or use Arrow keys to look', 'warn', 2.4);
     }
+    this.syncHud();
+  }
+
+  private handleCreeperGlance(dir: 'left' | 'right'): void {
+    if (this.mode !== 'creeper' || !this.creeperState || this.paused || this.failed) return;
+    this.audio.unlock();
+    // Positive yaw = left, negative yaw = right
+    this.creeperGlanceTarget = dir === 'left' ? THREE.MathUtils.degToRad(56) : THREE.MathUtils.degToRad(-56);
+    this.creeperGlanceHold = 0.52;
+
+    if (this.creeperState.phase === 'at_curb') {
+      this.advanceCreeperLook(dir);
+    }
+  }
+
+  private advanceCreeperLook(dir: 'left' | 'right'): void {
+    const cs = this.creeperState;
+    if (!cs || cs.lookStage === 'done') return;
+    if (cs.lookStage === 'none' && dir === 'left') {
+      cs.lookStage = 'left1';
+      this.audio.playButtonClick();
+    } else if (cs.lookStage === 'left1' && dir === 'right') {
+      cs.lookStage = 'right';
+      this.audio.playButtonClick();
+    } else if (cs.lookStage === 'right' && dir === 'left') {
+      cs.lookStage = 'done';
+      this.audio.playButtonClick();
+      this.showFeedback('Looked Left → Right → Left! ✓', 'success', 1.6);
+    }
+    cs.canCrossNow = cs.buttonPressed && cs.walkLightOn && cs.lookStage === 'done';
     this.syncHud();
   }
 
@@ -499,11 +703,37 @@ export class GameController {
 
     if (this.screen !== 'playing' || this.paused) return;
 
+    // Creeper Escape quick controls (no physical head tracking required!)
+    if (this.mode === 'creeper' && this.creeperState) {
+      if (e.code === 'KeyA' || e.code === 'ArrowLeft') {
+        e.preventDefault();
+        if (!e.repeat) this.handleCreeperGlance('left');
+        return;
+      }
+      if (e.code === 'KeyD' || e.code === 'ArrowRight') {
+        e.preventDefault();
+        if (!e.repeat) this.handleCreeperGlance('right');
+        return;
+      }
+      if (e.code === 'KeyW' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+        this.creeperSprintHeld = true;
+        return;
+      }
+      if (e.code === 'Space' || e.code === 'Enter') {
+        e.preventDefault();
+        this.creeperSprintHeld = true;
+        if (!e.repeat) this.handleActionTrigger();
+        return;
+      }
+    }
+
     if (e.code === 'Space' || e.code === 'Enter') {
       e.preventDefault();
       this.handleActionTrigger();
     } else if (e.code === 'KeyR') {
       e.preventDefault();
+      this.creeperGlanceYaw = 0;
+      this.creeperGlanceTarget = 0;
       this.headTracker.recenter();
       this.showFeedback('View recentered', 'info', 1.2);
     } else if (e.code === 'KeyV') {
@@ -516,12 +746,25 @@ export class GameController {
     }
   }
 
+  private handleKeyUp(e: KeyboardEvent): void {
+    if (e.code === 'Space' || e.code === 'KeyW' || e.code === 'ShiftLeft' || e.code === 'ShiftRight') {
+      this.creeperSprintHeld = false;
+    }
+  }
+
   private handleActionTrigger(): void {
-    if (this.screen !== 'playing' || this.paused || this.scenarioFinished || this.failed || !this.runtime) {
+    if (this.screen !== 'playing' || this.paused || this.scenarioFinished || this.failed) {
       return;
     }
 
     this.audio.unlock();
+
+    if (this.mode === 'creeper') {
+      this.handleCreeperAction();
+      return;
+    }
+
+    if (!this.runtime) return;
 
     switch (this.currentSkill) {
       case 1: {
@@ -574,13 +817,59 @@ export class GameController {
     }
   }
 
+  private handleCreeperAction(): void {
+    const cr = this.creeperRuntime;
+    const cs = this.creeperState;
+    if (!cr || !cs) return;
+
+    if (cs.phase === 'running') {
+      // Quick tap while running gives a short sprint feel
+      return;
+    }
+
+    if (cs.phase !== 'at_curb') return;
+
+    // Step 1: Press the crosswalk button!
+    if (!cs.buttonPressed) {
+      cs.buttonPressed = true;
+      cs.lightCountdown = Math.max(1.8, 2.8 - Math.min(0.8, cs.intersectionsCleared * 0.08));
+      cr.setBlockButtonPressed(this.creeperActiveBlock, true);
+      this.audio.playButtonClick();
+      this.showFeedback('Button pressed! Wait for WALK & look Left → Right → Left!', 'info', 2.0);
+      this.syncHud();
+      return;
+    }
+
+    // Step 4: Attempt to cross the intersection!
+    cs.phase = 'crossing';
+    this.creeperGlanceTarget = 0;
+
+    if (!cs.walkLightOn || cs.lookStage !== 'done') {
+      // Skipped safety steps -> CREEPER CAR AMBUSH!!
+      this.creeperAmbushReason = !cs.walkLightOn ? 'light' : 'look';
+      const fromLeft = cs.lookStage === 'none' || cs.lookStage === 'right';
+      cr.launchCreeperCarAmbush(this.playerPos.z, fromLeft);
+      // Glance slightly toward the ambush side so the player sees the grinning Creeper Car coming!
+      this.creeperGlanceTarget = fromLeft ? THREE.MathUtils.degToRad(30) : THREE.MathUtils.degToRad(-30);
+      this.creeperGlanceHold = 1.2;
+      this.audio.playCreeperCarHonk();
+      this.showFeedback(
+        !cs.walkLightOn ? 'Uh oh — you crossed on DON’T WALK!' : 'Watch out — you didn’t look Left, Right, Left!',
+        'warn',
+        1.8,
+      );
+    } else {
+      this.showFeedback('Crossing safely — dodge traffic!', 'info', 1.3);
+    }
+    this.syncHud();
+  }
+
   private awardCredit(message: string): void {
     this.passedCount += 1;
     const total = this.queue.length || 1;
     this.progressPercent = Math.min(100, Math.round((this.passedCount / total) * 100));
     this.audio.playSuccess();
     this.showFeedback(message, 'success', 2.0);
-    // Live-save progress improvements in skill mode just like keepScore.updateScore
     if (this.mode === 'skill') {
       this.progress.saveSkillScore(this.lastRunSkill, this.progressPercent);
     }
@@ -605,20 +894,224 @@ export class GameController {
     const rawDt = Math.min(0.1, Math.max(0.001, (now - this.lastTime) / 1000));
     this.lastTime = now;
 
-    if (this.runtime) {
+    if (this.mode === 'creeper' && this.creeperRuntime && this.screen === 'playing') {
+      this.updateCreeperEscape(rawDt);
+      this.renderer.render(this.creeperRuntime.scene, this.camera);
+    } else if (this.runtime) {
       if (this.screen === 'playing') {
         this.updateGameplay(rawDt);
       } else {
-        // Live animated menu city backdrop!
         this.runtime.update(rawDt);
         this.audio.updateCarAudio(this.runtime.getCarAudioStates(), this.camera.position, false);
       }
-
       this.renderer.render(this.runtime.scene, this.camera);
     }
 
     this.syncHud();
   };
+
+  private updateCreeperEscape(rawDt: number): void {
+    const cr = this.creeperRuntime;
+    const cs = this.creeperState;
+    if (!cr || !cs) return;
+
+    if (this.feedbackTimer > 0) {
+      this.feedbackTimer -= rawDt;
+      if (this.feedbackTimer <= 0) this.feedbackBanner = null;
+    }
+
+    if (this.paused) {
+      this.audio.updateCarAudio(cr.getTrafficAudioStates(this.creeperActiveBlock), this.camera.position, true);
+      return;
+    }
+
+    // Handle slow-mo fail beat before transitioning to run summary
+    if (this.failed) {
+      cr.update(rawDt, this.playerPos.z, 0, 0.04);
+      this.audio.updateCarAudio(cr.getTrafficAudioStates(this.creeperActiveBlock), this.camera.position, true);
+      this.failTimer -= rawDt;
+      if (this.failTimer <= 0) {
+        this.failed = false;
+        void this.finishCreeperRun();
+      }
+      return;
+    }
+
+    // Smooth quick-glance camera yaw interpolation (so L-R-L works with buttons OR mouse/gyro!)
+    if (this.creeperGlanceHold > 0) {
+      this.creeperGlanceHold -= rawDt;
+      if (this.creeperGlanceHold <= 0) {
+        this.creeperGlanceTarget = 0;
+      }
+    }
+    const lerpRate = Math.min(1, rawDt * 12);
+    this.creeperGlanceYaw += (this.creeperGlanceTarget - this.creeperGlanceYaw) * lerpRate;
+
+    // Update HeadTracker then apply quick-glance yaw offset
+    this.headTracker.update(rawDt, this.camera);
+    if (Math.abs(this.creeperGlanceYaw) > 0.0005) {
+      this.glanceQuat.setFromAxisAngle(this.yAxis, this.creeperGlanceYaw);
+      this.camera.quaternion.premultiply(this.glanceQuat);
+    }
+
+    // Also allow real mouse/gyro look to check off Left -> Right -> Left naturally!
+    if (cs.phase === 'at_curb' && cs.lookStage !== 'done') {
+      const totalYaw = this.headTracker.getYawPitch().yaw + this.creeperGlanceYaw;
+      if (totalYaw > 0.44) {
+        this.advanceCreeperLook('left');
+      } else if (totalYaw < -0.44) {
+        this.advanceCreeperLook('right');
+      }
+    }
+
+    // Reticle highlight if aiming directly at the yellow button pole
+    if (cs.phase === 'at_curb' && !cs.buttonPressed) {
+      const hitBtn = cr.raycastActiveButton(this.camera, this.creeperActiveBlock);
+      this.reticleHover = hitBtn;
+      this.reticleLabel = hitBtn ? 'Press Crosswalk Button' : '';
+    } else {
+      this.reticleHover = false;
+      this.reticleLabel = '';
+    }
+
+    // Advance player depending on phase
+    const curbZ = cr.getCurbZ(this.creeperActiveBlock);
+    const farCurbZ = cr.getFarCurbZ(this.creeperActiveBlock);
+
+    if (cs.phase === 'running') {
+      const runSpd = this.creeperSprintHeld ? 11.5 : 7.8;
+      this.playerPos.z -= runSpd * rawDt;
+      this.creeperRunBob += rawDt * (this.creeperSprintHeld ? 14 : 10);
+      if (this.playerPos.z <= curbZ) {
+        this.playerPos.z = curbZ;
+        cs.phase = 'at_curb';
+        cs.buttonPressed = false;
+        cs.walkLightOn = false;
+        cs.lightCountdown = 0;
+        cs.lookStage = 'none';
+        cs.canCrossNow = false;
+        this.showFeedback('At the curb! Press Button → Wait for WALK → Look L·R·L!', 'info', 2.4);
+      }
+    } else if (cs.phase === 'at_curb') {
+      this.creeperRunBob = 0;
+      if (cs.buttonPressed && !cs.walkLightOn) {
+        cs.lightCountdown = Math.max(0, cs.lightCountdown - rawDt);
+        if (cs.lightCountdown <= 0) {
+          cs.walkLightOn = true;
+          cr.setBlockWalkLight(this.creeperActiveBlock, true);
+          this.audio.playButtonClick();
+          cs.canCrossNow = cs.lookStage === 'done';
+          this.showFeedback(
+            cs.canCrossNow
+              ? 'WALK light is ON! Cross when traffic is clear!'
+              : 'WALK light ON — finish Look Left → Right → Left!',
+            'success',
+            2.0,
+          );
+        }
+      }
+      cs.canCrossNow = cs.buttonPressed && cs.walkLightOn && cs.lookStage === 'done';
+    } else if (cs.phase === 'crossing') {
+      const crossSpd = 9.0;
+      this.playerPos.z -= crossSpd * rawDt;
+      this.creeperRunBob += rawDt * 13;
+
+      // Check Creeper Car ambush collision first!
+      if (cr.checkCreeperCarCollision(this.playerPos)) {
+        this.triggerCreeperFail(
+          'creeper_car',
+          this.creeperAmbushReason === 'light'
+            ? 'Hit by a Creeper Car! Wait for the WALK light!'
+            : 'Hit by a Creeper Car! Always look Left, Right, Left!',
+        );
+        return;
+      }
+
+      // Check regular oncoming traffic collision (let Creeper Car deliver the punchline when ambushing!)
+      if (!cr.isCreeperCarActive() && cr.checkTrafficCollision(this.playerPos, this.creeperActiveBlock, 1.1)) {
+        this.triggerCreeperFail('car', 'Stepped in front of vehicle!');
+        return;
+      }
+
+      // Safely reached the far sidewalk!
+      if (this.playerPos.z <= farCurbZ) {
+        this.playerPos.z = farCurbZ;
+        cs.intersectionsCleared += 1;
+        this.progress.saveCreeperBest(cs.intersectionsCleared);
+        cs.bestIntersections = this.progress.loadProgress().creeperBest;
+        this.progressPercent = Math.min(100, cs.intersectionsCleared * 20);
+        this.audio.playSuccess();
+
+        this.creeperActiveBlock += 1;
+        cr.ensureBlocksAround(this.creeperActiveBlock);
+        // Brief breathing room as traffic delays the Creepers behind you!
+        this.creeperPauseTimer = 1.4;
+        // Keep Creepers within exciting visible chase range!
+        if (cr.creeperPackZ - this.playerPos.z > 22) {
+          cr.creeperPackZ = this.playerPos.z + 20;
+        }
+
+        cs.phase = 'running';
+        cs.buttonPressed = false;
+        cs.walkLightOn = false;
+        cs.lightCountdown = 0;
+        cs.lookStage = 'none';
+        cs.canCrossNow = false;
+        this.creeperAmbushReason = null;
+        this.showFeedback(`Intersection #${cs.intersectionsCleared} cleared! Keep running!`, 'success', 2.0);
+      }
+    }
+
+    // Update camera height with gentle running bob
+    const bob = cs.phase === 'at_curb' ? 0 : Math.abs(Math.sin(this.creeperRunBob)) * 0.08;
+    this.camera.position.set(this.playerPos.x, this.playerPos.y + this.eyeHeight + bob, this.playerPos.z);
+
+    // Advance Creepers & world traffic
+    if (this.creeperPauseTimer > 0) this.creeperPauseTimer = Math.max(0, this.creeperPauseTimer - rawDt);
+    const baseCreeperSpd = Math.min(5.2, 3.35 + cs.intersectionsCleared * 0.25);
+    const effectiveCreeperSpd =
+      this.creeperPauseTimer > 0
+        ? baseCreeperSpd * 0.25
+        : cs.phase === 'crossing'
+          ? baseCreeperSpd * 0.55
+          : baseCreeperSpd;
+
+    cr.update(rawDt, this.playerPos.z, effectiveCreeperSpd, 1.0);
+    this.audio.updateCarAudio(cr.getTrafficAudioStates(this.creeperActiveBlock), this.camera.position, false);
+
+    // Creeper distance, danger meter, hiss warning, and explosion catch!
+    const dist = Math.max(0, cr.creeperPackZ - this.playerPos.z);
+    cs.creeperDistance = dist;
+    cs.creeperDanger = Math.max(0, Math.min(1, 1 - (dist - 1.8) / 22));
+
+    if (this.creeperHissCooldown > 0) this.creeperHissCooldown -= rawDt;
+    if (dist < 9.5 && this.creeperHissCooldown <= 0) {
+      this.audio.playCreeperHiss(0.8, cs.creeperDanger);
+      this.creeperHissCooldown = 1.65;
+    }
+
+    if (dist <= 1.75) {
+      cr.triggerCreeperExplosion(new THREE.Vector3(0, 1.4, this.playerPos.z + 1.4));
+      this.audio.playCreeperExplosion();
+      this.triggerCreeperFail('creeper', 'BOOM! Caught by a Creeper!');
+    }
+  }
+
+  private triggerCreeperFail(reason: 'creeper' | 'creeper_car' | 'car', banner: string): void {
+    this.failed = true;
+    this.failTimer = CREEPER_FAIL_DELAY;
+    this.failBanner = banner;
+    if (this.creeperState) {
+      this.creeperState.phase = 'failed';
+      this.creeperState.failReason = reason;
+    }
+    if (reason === 'car') {
+      this.audio.playFailTone();
+    } else if (reason === 'creeper_car') {
+      this.audio.playFailTone();
+    }
+    this.syncHud();
+  }
 
   private updateGameplay(rawDt: number): void {
     const runtime = this.runtime;
@@ -738,7 +1231,6 @@ export class GameController {
         this.walking = false;
 
         if (this.currentSkill === 1) {
-          // Credit already awarded on crosswalk selection
           this.queueAdvance();
         } else if (this.currentSkill === 3) {
           if (this.lightWalkActive) {
@@ -772,7 +1264,26 @@ export class GameController {
   }
 
   private buildHudState(): HudState {
-    const meta = SKILL_META[this.currentSkill] ?? { title: '', hint: '', label: '' };
+    const isCreeper = this.mode === 'creeper' && this.creeperState !== null;
+    let objectiveTitle = '';
+    let objectiveHint = '';
+    if (isCreeper && this.creeperState) {
+      objectiveTitle = 'Creeper Escape';
+      if (this.creeperState.phase === 'running') {
+        objectiveHint = 'Hold Space to sprint! Outrun the Creepers to the next crosswalk';
+      } else if (!this.creeperState.buttonPressed) {
+        objectiveHint = 'Press the crosswalk button (Space / Click) before the Creepers catch up!';
+      } else if (!this.creeperState.walkLightOn || this.creeperState.lookStage !== 'done') {
+        objectiveHint = 'Wait for WALK & look Left → Right → Left (A / D or drag) — skip it and face the Creeper Car!';
+      } else {
+        objectiveHint = 'All clear! Time a gap in traffic & press Space to cross!';
+      }
+    } else {
+      const meta = SKILL_META[this.currentSkill] ?? { title: '', hint: '', label: '' };
+      objectiveTitle = meta.title;
+      objectiveHint = meta.hint;
+    }
+
     return {
       screen: this.screen,
       mode: this.mode,
@@ -780,8 +1291,8 @@ export class GameController {
       variant: this.currentVariant,
       stepIndex: Math.min(this.queue.length || 1, this.queueCursor + 1),
       stepTotal: this.queue.length || 5,
-      objectiveTitle: meta.title,
-      objectiveHint: meta.hint,
+      objectiveTitle,
+      objectiveHint,
       progressPercent: this.progressPercent,
       saved: this.progress.loadProgress(),
       vrEnabled: this.renderer.isVrEnabled(),
@@ -795,6 +1306,7 @@ export class GameController {
       reticleLabel: this.reticleLabel,
       crossLightWalk: this.currentSkill === 3 ? this.lightWalkActive : null,
       level4Scan: this.level4Scan ? { ...this.level4Scan } : null,
+      creeper: this.creeperState ? { ...this.creeperState } : null,
       failBanner: this.failBanner,
       feedbackBanner: this.feedbackBanner,
       summary: this.summary,
@@ -810,8 +1322,9 @@ export class GameController {
     this.disposed = true;
     cancelAnimationFrame(this.rafId);
     window.removeEventListener('keydown', this.onKeyDownBound);
+    window.removeEventListener('keyup', this.onKeyUpBound);
     window.removeEventListener('resize', this.onResizeBound);
-    this.runtime?.dispose();
+    this.clearActiveRuntimes();
     this.headTracker.dispose();
     this.audio.dispose();
     this.renderer.dispose();

@@ -248,6 +248,111 @@ export class AudioManager {
     }
   }
 
+  /** Crisp crosswalk push-button beep. */
+  playButtonClick(): void {
+    const ctx = this.ctx;
+    if (!ctx || this.settings.muted || this.disposed) return;
+    const now = ctx.currentTime;
+    const peak = 0.2 * this.settings.sfxVolume;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.01);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + 0.14);
+    gain.connect(ctx.destination);
+
+    const osc = ctx.createOscillator();
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(880, now);
+    osc.frequency.exponentialRampToValueAtTime(1174, now + 0.09);
+    osc.connect(gain);
+    osc.start(now);
+    osc.stop(now + 0.16);
+  }
+
+  /** Classic blocky Creeper "tsssss..." fuse hiss. */
+  playCreeperHiss(duration = 0.85, intensity = 0.85): void {
+    const ctx = this.ctx;
+    if (!ctx || this.settings.muted || this.disposed) return;
+    const now = ctx.currentTime;
+    const len = Math.max(1, Math.floor(ctx.sampleRate * duration));
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      ch[i] = (Math.random() * 2 - 1) * (0.4 + 0.6 * (i / len));
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.frequency.setValueAtTime(2600, now);
+    filter.frequency.linearRampToValueAtTime(4800, now + duration);
+    filter.Q.value = 1.4;
+
+    const gain = ctx.createGain();
+    const peak = Math.min(0.35, 0.24 * intensity * this.settings.sfxVolume);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + duration * 0.82);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
+
+    src.connect(filter).connect(gain).connect(ctx.destination);
+    src.start(now);
+  }
+
+  /** Blocky Creeper explosion boom! */
+  playCreeperExplosion(): void {
+    const ctx = this.ctx;
+    if (!ctx || this.settings.muted || this.disposed) return;
+    const now = ctx.currentTime;
+    const dur = 0.7;
+    const len = Math.floor(ctx.sampleRate * dur);
+    const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+    const ch = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) {
+      ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 1.8);
+    }
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(620, now);
+    lp.frequency.exponentialRampToValueAtTime(75, now + dur);
+
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.45 * this.settings.sfxVolume, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+
+    src.connect(lp).connect(gain).connect(ctx.destination);
+    src.start(now);
+  }
+
+  /** Evil Creeper Car horn + hiss ambush sting! */
+  playCreeperCarHonk(): void {
+    const ctx = this.ctx;
+    if (!ctx || this.settings.muted || this.disposed) return;
+    this.playCreeperHiss(0.45, 0.9);
+    const now = ctx.currentTime;
+    const dur = 0.55;
+    const peak = 0.26 * this.settings.sfxVolume;
+    const gain = ctx.createGain();
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(peak, now + 0.02);
+    gain.gain.setValueAtTime(peak, now + 0.36);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    gain.connect(ctx.destination);
+
+    for (const freq of [311, 392]) {
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(freq, now);
+      osc.frequency.linearRampToValueAtTime(freq * 0.92, now + dur);
+      osc.connect(gain);
+      osc.start(now);
+      osc.stop(now + dur + 0.05);
+    }
+  }
+
   // ------------------------------------------------------------------ traffic
 
   /**

@@ -37,8 +37,13 @@ function normalizeAudio(data: Partial<AudioSettings>): AudioSettings {
   };
 }
 
+function count(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? Math.max(0, Math.floor(value)) : 0;
+}
+
 function emptyProgress(): SavedProgress {
-  return { skills: [0, 0, 0, 0, 0], arcade: 0, exam: 0 };
+  return { skills: [0, 0, 0, 0, 0], arcade: 0, exam: 0, creeperBest: 0 };
 }
 
 export function getAverageSkillPercent(saved: SavedProgress): number {
@@ -53,6 +58,7 @@ export class ProgressStore {
     const saved = read<SavedProgress>(progressKey);
     this.progress.arcade = score(saved.arcade);
     this.progress.exam = score(saved.exam);
+    this.progress.creeperBest = count(saved.creeperBest);
     if (Array.isArray(saved.skills)) {
       for (let i = 0; i < 5; i++) this.progress.skills[i] = score(saved.skills[i]);
     }
@@ -75,6 +81,14 @@ export class ProgressStore {
     const next = score(percent);
     if (next <= this.progress[mode]) return false;
     this.progress[mode] = next;
+    write(progressKey, this.progress);
+    return true;
+  }
+
+  saveCreeperBest(intersections: number): boolean {
+    const next = count(intersections);
+    if (next <= this.progress.creeperBest) return false;
+    this.progress.creeperBest = next;
     write(progressKey, this.progress);
     return true;
   }

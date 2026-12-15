@@ -154,7 +154,7 @@ export type AppScreen =
   | 'playing'
   | 'run_summary';
 
-export type PlayMode = 'skill' | 'arcade' | 'exam';
+export type PlayMode = 'skill' | 'arcade' | 'exam' | 'creeper';
 
 export type LookMode = 'mouse' | 'gyro';
 
@@ -162,6 +162,21 @@ export interface SavedProgress {
   skills: [number, number, number, number, number]; // 0..100 per skill 1..5
   arcade: number; // 0..100
   exam: number; // 0..100
+  creeperBest: number; // max intersections cleared in Creeper Escape
+}
+
+export interface CreeperHudState {
+  phase: 'running' | 'at_curb' | 'crossing' | 'failed';
+  intersectionsCleared: number;
+  bestIntersections: number;
+  creeperDistance: number; // meters behind player
+  creeperDanger: number; // 0..1 (1 = right behind you!)
+  buttonPressed: boolean;
+  walkLightOn: boolean;
+  lightCountdown: number; // seconds until WALK after pressing button (0 if ready/unpressed)
+  lookStage: 'none' | 'left1' | 'right' | 'done';
+  canCrossNow: boolean; // all steps complete!
+  failReason: 'creeper' | 'creeper_car' | 'car' | null;
 }
 
 export interface AudioSettings {
@@ -199,6 +214,7 @@ export interface HudState {
   reticleLabel: string;
   crossLightWalk: boolean | null; // Level 3 live indicator
   level4Scan: Level4ScanState | null;
+  creeper: CreeperHudState | null;
   failBanner: string | null; // Level 5 "Stepped in front of vehicle"
   feedbackBanner: { text: string; kind: 'success' | 'warn' | 'info' } | null;
   summary: {
@@ -207,6 +223,8 @@ export interface HudState {
     passedCount: number;
     totalCount: number;
     isNewBest: boolean;
+    scoreLabel?: string; // optional override e.g. "7 Intersections"
+    subtitle?: string;
   } | null;
   audio: AudioSettings;
 }
@@ -216,6 +234,7 @@ export interface HudCallbacks {
   onSelectSafetyTraining: () => void;
   onSelectArcade: () => void;
   onSelectExam: () => void;
+  onSelectCreeperEscape: () => void;
   onSelectSkill: (skill: number) => void;
   onBackToMain: () => void;
   onBackToModeSelect: () => void;
@@ -228,6 +247,8 @@ export interface HudCallbacks {
   onToggleOptions: (open?: boolean) => void;
   onAudioChange: (partial: Partial<AudioSettings>) => void;
   onActionTrigger: () => void;
+  onCreeperGlance: (dir: 'left' | 'right') => void;
+  onCreeperSprint: (active: boolean) => void;
   onReplayRun: () => void;
   onResetProgress: () => void;
 }

@@ -29,10 +29,11 @@ const template = `
     </section>
     <section id="mode_select" class="screen" aria-label="Choose a mode" hidden>
       <div class="modes">
-        <button id="training">Safety Training <span id="average"></span></button>
-        <button id="arcade" title="25 scenarios in random order">Arcade Mode <span id="arcade-score"></span></button>
-        <button id="exam" title="25 scenarios in sequence">Full Exam <span id="exam-score"></span></button>
-        <button id="main-back" class="white">Back</button>
+        <button id="training"><span class="mode-label">Safety Training</span><span class="badge" id="average"></span></button>
+        <button id="arcade" title="25 scenarios in random order"><span class="mode-label">Arcade Mode</span><span class="badge" id="arcade-score"></span></button>
+        <button id="exam" title="25 scenarios in sequence"><span class="mode-label">Full Exam</span><span class="badge" id="exam-score"></span></button>
+        <button id="creeper" class="creeper-btn" title="Outrun Creepers across city intersections!"><span class="mode-label">Creeper Escape</span><span class="badge" id="creeper-score"></span></button>
+        <button id="main-back" class="white"><span class="mode-label">Back</span></button>
       </div>
     </section>
     <section id="skill_select" class="screen" aria-label="Choose a level" hidden>
@@ -73,10 +74,31 @@ const template = `
         </div>
         <div class="meter"><div id="timer"></div></div>
       </div>
+      <div id="creeper-hud" hidden>
+        <div class="creeper-top">
+          <span id="creeper-blocks">Cleared: 0</span>
+          <div class="creeper-meter-wrap">
+            <span>Creepers</span>
+            <div class="creeper-meter"><div id="creeper-danger-bar"></div></div>
+            <span id="creeper-dist">24m</span>
+          </div>
+        </div>
+        <div class="creeper-steps">
+          <div id="cs-btn" class="creeper-step">1. Press Button</div>
+          <div id="cs-light" class="creeper-step">2. Walk Light</div>
+          <div id="cs-look" class="creeper-step">3. Look L·R·L</div>
+          <div id="cs-cross" class="creeper-step">4. Cross Safe</div>
+        </div>
+        <div class="creeper-controls">
+          <button id="creeper-left" class="creeper-glance">◀ Look Left (A)</button>
+          <button id="creeper-act" class="creeper-action">SPRINT (Hold Space)</button>
+          <button id="creeper-right" class="creeper-glance">Look Right (D) ▶</button>
+        </div>
+      </div>
       <div id="toast" role="status" hidden></div>
       <button class="tool" id="act">Tap / Space to Act</button>
       <div id="failure" role="alert" hidden>
-        <strong>!</strong><b id="fail-text"></b><span>Resetting...</span>
+        <strong>!</strong><b id="fail-text"></b><span id="fail-sub">Resetting...</span>
       </div>
     </section>
     <section id="run_summary" class="screen shade" hidden>
@@ -117,6 +139,10 @@ function fill(node: HTMLElement, percent: number) {
   if (node.style.width !== width) node.style.width = width;
 }
 
+function setClass(node: HTMLElement, cls: string) {
+  if (node.className !== cls) node.className = cls;
+}
+
 export class HudOverlay {
   private readonly nodes: Record<string, HTMLElement> = {};
   private readonly targets: NodeListOf<HTMLElement>;
@@ -145,6 +171,7 @@ export class HudOverlay {
       training: callbacks.onSelectSafetyTraining,
       arcade: callbacks.onSelectArcade,
       exam: callbacks.onSelectExam,
+      creeper: callbacks.onSelectCreeperEscape,
       'main-back': callbacks.onBackToMain,
       'mode-back': callbacks.onBackToModeSelect,
       gyro: callbacks.onToggleGyro,
@@ -152,6 +179,9 @@ export class HudOverlay {
       recenter: callbacks.onRecenter,
       pause: callbacks.onTogglePause,
       act: callbacks.onActionTrigger,
+      'creeper-left': () => callbacks.onCreeperGlance('left'),
+      'creeper-right': () => callbacks.onCreeperGlance('right'),
+      'creeper-act': callbacks.onActionTrigger,
       resume: callbacks.onResume,
       menu: callbacks.onQuitToMenu,
       quit: callbacks.onQuitToMenu,
@@ -167,6 +197,15 @@ export class HudOverlay {
         action();
       });
     }
+
+    // Hold-to-sprint support on Creeper main action button
+    const creeperAct = el['creeper-act'];
+    creeperAct.addEventListener('pointerdown', () => callbacks.onCreeperSprint(true));
+    const endSprint = () => callbacks.onCreeperSprint(false);
+    creeperAct.addEventListener('pointerup', endSprint);
+    creeperAct.addEventListener('pointercancel', endSprint);
+    creeperAct.addEventListener('pointerleave', endSprint);
+
     for (const [id, field] of [['Music', 'musicVolume'], ['SFX', 'sfxVolume']] as const) {
       const slider = el[id] as HTMLInputElement;
       slider.oninput = () => callbacks.onAudioChange({ [field]: slider.valueAsNumber / 100 });
@@ -193,6 +232,7 @@ export class HudOverlay {
         label(el.average, getAverageSkillPercent(saved) + '%');
         label(el['arcade-score'], saved.arcade ? saved.arcade + '%' : '');
         label(el['exam-score'], saved.exam ? saved.exam + '%' : '');
+        label(el['creeper-score'], saved.creeperBest ? `${saved.creeperBest}★` : 'NEW');
         break;
       case 'skill_select':
         saved.skills.forEach((value, i) => {
@@ -206,8 +246,8 @@ export class HudOverlay {
       case 'run_summary':
         if (summary) {
           label(el['summary-title'], summary.title);
-          label(el.total, summary.scorePercent + '%');
-          label(el.passed, `${summary.passedCount} / ${summary.totalCount} scenarios passed`);
+          label(el.total, summary.scoreLabel ?? (summary.scorePercent + '%'));
+          label(el.passed, summary.subtitle ?? `${summary.passedCount} / ${summary.totalCount} scenarios passed`);
           show(el.best, summary.isNewBest);
         }
         break;
@@ -243,10 +283,18 @@ export class HudOverlay {
 
   private updatePlay(state: HudState) {
     const el = this.nodes;
-    const { vrEnabled, reticleHover, level4Scan: scan, feedbackBanner, failBanner } = state;
+    const { vrEnabled, reticleHover, level4Scan: scan, creeper, feedbackBanner, failBanner } = state;
+    const isCreeper = !!creeper;
+
+    el.playing.classList.toggle('creeper-mode', isCreeper);
     label(el.objective, state.objectiveTitle);
     label(el.hint, state.objectiveHint);
-    label(el.step, `${state.stepIndex} / ${state.stepTotal}`);
+    label(
+      el.step,
+      isCreeper
+        ? `Best: ${creeper.bestIntersections}`
+        : `${state.stepIndex} / ${state.stepTotal}`,
+    );
     fill(el.progress, state.progressPercent);
 
     const gyro = state.lookMode === 'gyro';
@@ -262,9 +310,10 @@ export class HudOverlay {
     el.gaze.classList.toggle('stereo', vrEnabled);
     el.gaze.classList.toggle('hover', reticleHover);
     for (const target of this.targets) label(target, reticleHover ? state.reticleLabel : '');
-    show(el.act, state.skill !== 4 && !state.pointerLocked && !failBanner);
-    show(el.signal, state.skill === 3 && state.crossLightWalk !== null);
-    show(el.scan, !!scan);
+
+    show(el.act, !isCreeper && state.skill !== 4 && !state.pointerLocked && !failBanner);
+    show(el.signal, !isCreeper && state.skill === 3 && state.crossLightWalk !== null);
+    show(el.scan, !isCreeper && !!scan);
     if (scan) {
       const stages = ['left1', 'right', 'left2', 'done'];
       const index = stages.indexOf(scan.stage);
@@ -277,9 +326,82 @@ export class HudOverlay {
       label(el.seconds, scan.stage === 'done' ? '✓' : remaining.toFixed(1) + 's');
       fill(el.timer, 100 * remaining / scan.maxTime);
     }
+
+    show(el['creeper-hud'], isCreeper && !failBanner);
+    if (creeper) {
+      label(el['creeper-blocks'], `Intersections: ${creeper.intersectionsCleared}`);
+      label(el['creeper-dist'], `${Math.max(0, Math.round(creeper.creeperDistance))}m`);
+      el['creeper-dist'].classList.toggle('danger', creeper.creeperDanger > 0.65);
+      fill(el['creeper-danger-bar'], Math.max(6, creeper.creeperDanger * 100));
+
+      const atCurb = creeper.phase === 'at_curb';
+      setClass(
+        el['cs-btn'],
+        'creeper-step' + (creeper.buttonPressed ? ' done' : atCurb ? ' active' : ''),
+      );
+      label(
+        el['cs-light'],
+        creeper.walkLightOn
+          ? '2. WALK ✓'
+          : creeper.buttonPressed && creeper.lightCountdown > 0
+            ? `2. Wait ${creeper.lightCountdown.toFixed(1)}s`
+            : '2. Walk Light',
+      );
+      setClass(
+        el['cs-light'],
+        'creeper-step' + (creeper.walkLightOn ? ' done' : (atCurb && creeper.buttonPressed ? ' active' : '')),
+      );
+
+      const lookText = creeper.lookStage === 'done'
+        ? '3. L·R·L ✓'
+        : creeper.lookStage === 'right'
+          ? '3. Look LEFT!'
+          : creeper.lookStage === 'left1'
+            ? '3. Look RIGHT!'
+            : '3. Look L·R·L';
+      label(el['cs-look'], lookText);
+      setClass(
+        el['cs-look'],
+        'creeper-step' + (creeper.lookStage === 'done' ? ' done' : (atCurb && creeper.buttonPressed ? ' active' : '')),
+      );
+      setClass(
+        el['cs-cross'],
+        'creeper-step' + (creeper.phase === 'crossing' ? ' done' : (atCurb && creeper.canCrossNow ? ' active' : '')),
+      );
+
+      const needLeft = atCurb && (creeper.lookStage === 'none' || creeper.lookStage === 'right');
+      const needRight = atCurb && creeper.lookStage === 'left1';
+      setClass(el['creeper-left'], 'creeper-glance' + (needLeft ? ' highlight' : ''));
+      setClass(el['creeper-right'], 'creeper-glance' + (needRight ? ' highlight' : ''));
+
+      const actBtn = el['creeper-act'];
+      if (creeper.phase === 'running') {
+        label(actBtn, 'HOLD TO SPRINT (Space)');
+        setClass(actBtn, 'creeper-action');
+      } else if (creeper.phase === 'crossing') {
+        label(actBtn, 'CROSSING…');
+        setClass(actBtn, 'creeper-action');
+      } else if (!creeper.buttonPressed) {
+        label(actBtn, 'PRESS BUTTON (Space)');
+        setClass(actBtn, 'creeper-action warn-btn');
+      } else if (creeper.canCrossNow) {
+        label(actBtn, 'CROSS NOW! (Space)');
+        setClass(actBtn, 'creeper-action');
+      } else if (!creeper.walkLightOn) {
+        label(actBtn, 'WAIT FOR WALK (or Risk It!)');
+        setClass(actBtn, 'creeper-action danger-btn');
+      } else {
+        label(actBtn, 'LOOK L·R·L FIRST (or Risk It!)');
+        setClass(actBtn, 'creeper-action danger-btn');
+      }
+    }
+
     show(el.gaze, !failBanner);
     show(el.failure, !!failBanner);
-    if (failBanner) label(el['fail-text'], failBanner.replace(/[.!]*$/, '!'));
+    if (failBanner) {
+      label(el['fail-text'], failBanner.replace(/[.!]*$/, '!'));
+      label(el['fail-sub'], isCreeper ? 'Game Over…' : 'Resetting...');
+    }
     show(el.toast, !!feedbackBanner && !failBanner);
     if (feedbackBanner) {
       label(el.toast, feedbackBanner.text);
