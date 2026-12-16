@@ -1,0 +1,12 @@
+{
+  "name": "crosswalk-vr",
+  "compatibility_date": "2026-12-15",
+  "routes": [
+    { "pattern": "crosswalk.baffico.me", "custom_domain": true }
+  ],
+  "workers_dev": false,
+  "assets": {
+    "directory": "./dist",
+    "html_handling": "auto-trailing-slash"
+  }
+}

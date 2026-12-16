@@ -265,7 +265,7 @@ export class CreeperEscapeRuntime {
   private readonly boxMat: THREE.MeshStandardMaterial;
 
   // Creeper pack & ambush state
-  public creeperPackZ = 12; // starts ~16m behind player (player starts at z = -4, runs toward -Z)
+  public creeperPackZ = 30; // starts comfortable 34m behind player on Block 0 (player starts at z = -4)
   private creeperWalkTime = 0;
   private creeperCarActive = false;
   private creeperCarDir: 1 | -1 = 1;
@@ -509,22 +509,53 @@ export class CreeperEscapeRuntime {
       crossLightMeshes.push(lm);
     }
 
-    // 8. Cross-street traffic (only on blockIndex >= 0!)
+    // 8. Progressive cross-street traffic (only on blockIndex >= 0!)
+    // Block 0 = gentle warmup (1 lane, slow spaced cars); ramps smoothly into 2-lane rush hour!
     const traffic: TrafficCar[] = [];
     if (blockIndex >= 0 && this.carTemplates.length > 0) {
-      const difficulty = Math.min(8, blockIndex);
-      const laneConfigs: Array<{ laneZ: number; dir: 1 | -1; count: number; baseSpeed: number }> = [
-        { laneZ: roadCenterZ + 3.2, dir: -1, count: 2, baseSpeed: 15 + difficulty * 1.1 },
-        { laneZ: roadCenterZ - 3.2, dir: 1, count: 2, baseSpeed: 17 + difficulty * 1.2 },
-      ];
+      const ROAD_SURFACE_Y = 0.03;
+      const laneConfigs: Array<{ laneZ: number; dir: 1 | -1; count: number; baseSpeed: number }> =
+        blockIndex === 0
+          ? [
+              // Warmup intersection: single calm lane with generous crossing gaps
+              { laneZ: roadCenterZ - 3.2, dir: 1, count: 2, baseSpeed: 10.5 },
+            ]
+          : blockIndex === 1
+            ? [
+                { laneZ: roadCenterZ + 3.2, dir: -1, count: 2, baseSpeed: 11.5 },
+                { laneZ: roadCenterZ - 3.2, dir: 1, count: 2, baseSpeed: 12.8 },
+              ]
+            : blockIndex === 2
+              ? [
+                  { laneZ: roadCenterZ + 3.2, dir: -1, count: 2, baseSpeed: 13.5 },
+                  { laneZ: roadCenterZ - 3.2, dir: 1, count: 2, baseSpeed: 14.8 },
+                ]
+              : [
+                  {
+                    laneZ: roadCenterZ + 3.2,
+                    dir: -1,
+                    count: blockIndex >= 4 ? 3 : 2,
+                    baseSpeed: Math.min(21.5, 14.5 + (blockIndex - 2) * 1.25),
+                  },
+                  {
+                    laneZ: roadCenterZ - 3.2,
+                    dir: 1,
+                    count: blockIndex >= 3 ? 3 : 2,
+                    baseSpeed: Math.min(22.5, 15.5 + (blockIndex - 2) * 1.3),
+                  },
+                ];
+
       let carSeq = blockIndex * 5;
       for (const lane of laneConfigs) {
         for (let c = 0; c < lane.count; c++) {
           const tpl = this.carTemplates[(carSeq++) % this.carTemplates.length];
           const carGroup = this.instantiateVehicle(tpl);
-          const spacing = 160 / lane.count;
-          const startX = -80 + c * spacing + ((blockIndex * 19 + c * 23) % 24);
-          carGroup.position.set(startX, 0.05, lane.laneZ);
+          const spacing = 170 / lane.count;
+          const startX = -85 + c * spacing + ((blockIndex * 19 + c * 23) % 18);
+          // Align exact bottom of each vehicle's mesh (tires) flush onto the asphalt surface!
+          const minY = tpl.boxCenter[1] - tpl.boxHalf[1];
+          const groundY = ROAD_SURFACE_Y - minY;
+          carGroup.position.set(startX, groundY, lane.laneZ);
           // Vehicle nose is local -Z -> rotation.y = -PI/2 points -Z toward +X; +PI/2 points -Z toward -X!
           carGroup.rotation.y = lane.dir === 1 ? -Math.PI / 2 : Math.PI / 2;
           group.add(carGroup);
@@ -532,7 +563,7 @@ export class CreeperEscapeRuntime {
             group: carGroup,
             laneZ: lane.laneZ,
             dir: lane.dir,
-            speed: lane.baseSpeed + (c % 2) * 2.5,
+            speed: lane.baseSpeed + (c % 2) * 1.6,
             boxCenter: new THREE.Vector3(...tpl.boxCenter),
             boxHalf: new THREE.Vector3(...tpl.boxHalf),
             audio: tpl.audio,

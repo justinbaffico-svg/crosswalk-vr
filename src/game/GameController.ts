@@ -457,8 +457,8 @@ export class GameController {
       phase: 'auto_walk',
       intersectionsCleared: 0,
       bestIntersections: this.progress.loadProgress().creeperBest,
-      creeperDistance: 16,
-      creeperDanger: 0.3,
+      creeperDistance: 34,
+      creeperDanger: 0.05,
       buttonPressed: false,
       walkLightOn: false,
       lightCountdown: 0,
@@ -468,7 +468,7 @@ export class GameController {
     };
 
     this.screen = 'playing';
-    this.showFeedback('Creepers behind you! Auto-walking to the crosswalk…', 'warn', 2.2);
+    this.showFeedback('Warmup Block: Creepers are far behind — learn the crosswalk rhythm!', 'info', 2.6);
     this.syncHud();
   }
 
@@ -812,7 +812,8 @@ export class GameController {
     // Step 1: Press the crosswalk button!
     if (!cs.buttonPressed) {
       cs.buttonPressed = true;
-      cs.lightCountdown = Math.max(1.8, 2.8 - Math.min(0.8, cs.intersectionsCleared * 0.08));
+      // Progressive WALK light wait: quick 1.7s warmup on Intersection 1, gradually up to 2.7s under rush hour!
+      cs.lightCountdown = Math.min(2.7, 1.7 + cs.intersectionsCleared * 0.18);
       cr.setBlockButtonPressed(this.creeperActiveBlock, true);
       this.audio.playButtonClick();
       this.showFeedback('Button pressed! Wait for WALK & look Left → Right → Left!', 'info', 2.0);
@@ -964,7 +965,7 @@ export class GameController {
     const farCurbZ = cr.getFarCurbZ(this.creeperActiveBlock);
 
     if (cs.phase === 'auto_walk') {
-      const autoWalkSpd = 9.2;
+      const autoWalkSpd = 10.2;
       this.playerPos.z -= autoWalkSpd * rawDt;
       this.creeperRunBob += rawDt * 12;
 
@@ -1004,7 +1005,7 @@ export class GameController {
       }
       cs.canCrossNow = cs.buttonPressed && cs.walkLightOn && cs.lookStage === 'done';
     } else if (cs.phase === 'crossing') {
-      const crossSpd = 9.0;
+      const crossSpd = 10.0;
       this.playerPos.z -= crossSpd * rawDt;
       this.creeperRunBob += rawDt * 13;
 
@@ -1036,11 +1037,12 @@ export class GameController {
 
         this.creeperActiveBlock += 1;
         cr.ensureBlocksAround(this.creeperActiveBlock);
-        // Brief breathing room as traffic delays the Creepers behind you!
-        this.creeperPauseTimer = 1.4;
-        // Keep Creepers within exciting visible chase range!
-        if (cr.creeperPackZ - this.playerPos.z > 22) {
-          cr.creeperPackZ = this.playerPos.z + 20;
+        // Generous breathing room early on, tightening progressively as difficulty climbs!
+        this.creeperPauseTimer = Math.max(1.05, 2.3 - cs.intersectionsCleared * 0.18);
+        // Keep Creepers within visible chase range (farther early, closer in rush hour!)
+        const maxLag = Math.max(20, 32 - cs.intersectionsCleared * 1.6);
+        if (cr.creeperPackZ - this.playerPos.z > maxLag) {
+          cr.creeperPackZ = this.playerPos.z + maxLag;
         }
 
         this.creeperFoundCrosswalk = false;
@@ -1060,14 +1062,22 @@ export class GameController {
     const bob = moving ? Math.abs(Math.sin(this.creeperRunBob)) * 0.08 : 0;
     this.camera.position.set(this.playerPos.x, this.playerPos.y + this.eyeHeight + bob, this.playerPos.z);
 
-    // Advance Creepers & world traffic
+    // Progressive Creeper pace: slow 1.65 u/s warmup on Block 0, smoothly escalating each intersection!
     if (this.creeperPauseTimer > 0) this.creeperPauseTimer = Math.max(0, this.creeperPauseTimer - rawDt);
-    const baseCreeperSpd = Math.min(5.2, 3.35 + cs.intersectionsCleared * 0.25);
+    const cleared = cs.intersectionsCleared;
+    const baseCreeperSpd =
+      cleared === 0
+        ? 1.65
+        : cleared === 1
+          ? 2.05
+          : cleared === 2
+            ? 2.45
+            : Math.min(4.35, 2.45 + (cleared - 2) * 0.28);
     const effectiveCreeperSpd =
       this.creeperPauseTimer > 0
-        ? baseCreeperSpd * 0.25
+        ? baseCreeperSpd * 0.2
         : cs.phase === 'crossing'
-          ? baseCreeperSpd * 0.55
+          ? baseCreeperSpd * 0.5
           : baseCreeperSpd;
 
     cr.update(rawDt, this.playerPos.z, effectiveCreeperSpd, 1.0);
@@ -1076,7 +1086,7 @@ export class GameController {
     // Creeper distance, danger meter, hiss warning, and explosion catch!
     const dist = Math.max(0, cr.creeperPackZ - this.playerPos.z);
     cs.creeperDistance = dist;
-    cs.creeperDanger = Math.max(0, Math.min(1, 1 - (dist - 1.8) / 22));
+    cs.creeperDanger = Math.max(0, Math.min(1, 1 - (dist - 1.8) / 28));
 
     if (this.creeperHissCooldown > 0) this.creeperHissCooldown -= rawDt;
     if (dist < 9.5 && this.creeperHissCooldown <= 0) {
@@ -1262,7 +1272,9 @@ export class GameController {
     let objectiveTitle = '';
     let objectiveHint = '';
     if (isCreeper && this.creeperState) {
-      objectiveTitle = 'Creeper Escape';
+      const c = this.creeperState.intersectionsCleared;
+      const tier = c === 0 ? 'Warmup' : c <= 2 ? 'Steady' : c <= 4 ? 'Busy' : 'Rush Hour!';
+      objectiveTitle = `Creeper Escape · ${tier}`;
       if (this.creeperState.phase === 'auto_walk') {
         objectiveHint = 'Auto-walking along the sidewalk — use Mouse / WASD / Gyro to look around!';
       } else if (this.creeperState.phase === 'find_crosswalk') {

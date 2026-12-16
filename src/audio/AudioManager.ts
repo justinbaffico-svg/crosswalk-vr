@@ -1,7 +1,7 @@
 import type * as THREE from 'three';
 import type { AudioSettings, CarAudioDef } from '../types';
 
-const AUDIO_BASE = './game-data/audio/';
+const AUDIO_BASE = '/game-data/audio/';
 const MENU_MUSIC = 'RadioKid.mp3';
 const SUCCESS_FILE = 'Success.mp3';
 const SUCCESS_VOLUME = 0.55;

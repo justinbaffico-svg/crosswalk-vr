@@ -8,7 +8,7 @@ import type {
   SceneIndexEntry,
 } from '../types';
 
-const BASE = './game-data/';
+const BASE = '/game-data/';
 
 /**
  * Loads and caches everything under ./game-data/: the packed mesh buffer, the manifests,

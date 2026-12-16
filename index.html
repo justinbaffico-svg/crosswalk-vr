@@ -2,16 +2,314 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>Crosswalk VR</title>
-    <link rel="icon" type="image/png" href="./favicon.png" />
-    <link rel="stylesheet" href="/src/style.css" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>Crosswalk VR — Interactive WebGL &amp; Mobile VR Pedestrian Safety Game</title>
+    <meta name="description" content="Play Crosswalk VR right in your browser or install it as a fullscreen mobile app. Originally built in Unity for Android &amp; Google Cardboard (2017), rebuilt for WebGL with gyroscope look, optional Cardboard VR mode, and Creeper Escape." />
+    <meta property="og:title" content="Crosswalk VR — Play in Browser or Install as a Mobile App" />
+    <meta property="og:description" content="28 original Unity VR scenes rebuilt for WebGL with mobile gyroscope head tracking, optional Cardboard VR toggle, and Creeper Escape mode." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://crosswalk.baffico.me/" />
+    <meta property="og:image" content="https://crosswalk.baffico.me/previews/hero.webp" />
+    <meta name="theme-color" content="#1b89c8" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Crosswalk VR" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+    <link rel="stylesheet" href="/src/landing.css" />
   </head>
   <body>
-    <div id="app">
-      <div id="canvas-host"></div>
-      <div id="hud-root"></div>
-    </div>
-    <script type="module" src="/src/main.ts"></script>
+    <header class="topbar">
+      <div class="wrap topbar-inner">
+        <a class="brand" href="/">
+          <img src="/icon-192.png" alt="" width="34" height="34" />
+          <span>Crosswalk VR</span>
+        </a>
+        <nav class="topnav" aria-label="Primary">
+          <a href="#previews">App Previews</a>
+          <a href="#install-app">Mobile App Guide</a>
+          <a href="#controls">Controls</a>
+          <a href="https://baffico.me" class="ext-link">baffico.me ↗</a>
+          <a href="/game" class="btn btn-primary btn-sm">Play Game →</a>
+        </nav>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="wrap hero-grid">
+          <div class="hero-copy">
+            <div class="eyebrow">2017 Unity Master’s Capstone • Rebuilt for WebGL</div>
+            <h1 class="display-title">Crosswalk VR</h1>
+            <p class="lead">
+              A pedestrian safety training game originally published for Android &amp; Google Cardboard —
+              deconstructed from the original 2017 APK and rebuilt in Three.js so anyone can play on
+              desktop or mobile, with or without a headset.
+            </p>
+            <div class="cta-row">
+              <a href="/game" class="btn btn-primary btn-lg">
+                <span>Launch Crosswalk VR</span>
+                <span aria-hidden="true">→</span>
+              </a>
+              <a href="#install-app" class="btn btn-ghost btn-lg">Make It a Mobile App</a>
+            </div>
+            <ul class="pill-list" aria-label="Highlights">
+              <li>All 28 Original Scenes</li>
+              <li>Mobile Gyroscope Look</li>
+              <li>Optional Cardboard VR Toggle</li>
+              <li>NEW: Creeper Escape Mode</li>
+            </ul>
+          </div>
+          <a href="/game" class="hero-card" aria-label="Launch Crosswalk VR">
+            <img src="/previews/hero.webp" alt="Crosswalk VR main menu over the live 3D voxel city street" width="1280" height="720" />
+            <div class="hero-card-bar">
+              <span><strong>crosswalk.baffico.me/game</strong> · Runs directly in WebGL</span>
+              <span class="play-badge">Play Now ▶</span>
+            </div>
+          </a>
+        </div>
+      </section>
+
+      <section id="previews" class="section">
+        <div class="wrap">
+          <div class="section-head">
+            <div class="eyebrow">Inside the App</div>
+            <h2>Explore Every Mode &amp; Skill</h2>
+            <p>
+              Start with structured crosswalk safety training across 25 scenarios, test your reflexes in
+              Arcade Mode or the Full Exam, or try outrunning blocky Creepers through an endless city.
+            </p>
+          </div>
+
+          <div class="preview-grid">
+            <article class="preview-card">
+              <div class="preview-media">
+                <img src="/previews/modes.webp" alt="Crosswalk VR mode selector showing Safety Training, Arcade Mode, Full Exam, and Creeper Escape" loading="lazy" />
+                <span class="tag tag-yellow">4 Game Modes</span>
+              </div>
+              <div class="preview-body">
+                <h3>Training, Arcade, Exam &amp; Escape</h3>
+                <p>
+                  Choose focused skill practice in <strong>Safety Training</strong>, a randomized
+                  25-scenario run in <strong>Arcade Mode</strong>, the sequential <strong>Full Exam</strong>,
+                  or endless <strong>Creeper Escape</strong>. Best scores save automatically on your device.
+                </p>
+              </div>
+            </article>
+
+            <article class="preview-card">
+              <div class="preview-media">
+                <img src="/previews/skills.webp" alt="Five skill level cards with mastery percentages" loading="lazy" />
+                <span class="tag tag-yellow">Levels 1–2</span>
+              </div>
+              <div class="preview-body">
+                <h3>Find Crosswalks &amp; Press the Button</h3>
+                <p>
+                  Scan busy intersections to spot zebra crosswalks and activate the yellow crosswalk
+                  push-button using the center gaze reticle — no character movement required, just look and tap.
+                </p>
+              </div>
+            </article>
+
+            <article class="preview-card">
+              <div class="preview-media">
+                <img src="/previews/light.webp" alt="Pedestrian crossing signal showing Don't Walk hand across the intersection" loading="lazy" />
+                <span class="tag tag-blue">Level 3</span>
+              </div>
+              <div class="preview-body">
+                <h3>Wait for the “Ok to Cross” Signal</h3>
+                <p>
+                  Watch the pedestrian light across the intersection cycle between <em>Don’t Walk</em> and
+                  <em>Walk</em>. Crossing early forfeits credit, reinforcing real-world patience at the curb.
+                </p>
+              </div>
+            </article>
+
+            <article class="preview-card">
+              <div class="preview-media">
+                <img src="/previews/headtrack.webp" alt="Timed Left Right Left head scan bar looking down the city street" loading="lazy" />
+                <span class="tag tag-mint">Level 4 · Head Tracking</span>
+              </div>
+              <div class="preview-body">
+                <h3>Timed Left → Right → Left Scan</h3>
+                <p>
+                  Look left, right, and left again within 3 seconds using your phone’s gyroscope (or
+                  mouse/WASD on desktop) to verify oncoming lanes are clear before stepping off the curb.
+                </p>
+              </div>
+            </article>
+
+            <article class="preview-card">
+              <div class="preview-media">
+                <img src="/previews/cardboard.webp" alt="Side-by-side Google Cardboard stereo VR view with dual reticles" loading="lazy" />
+                <span class="tag tag-blue">Level 5 + VR Toggle</span>
+              </div>
+              <div class="preview-body">
+                <h3>Avoid Traffic &amp; Optional Cardboard VR</h3>
+                <p>
+                  Plays fullscreen in crisp single-eye 3D by default. Have a Google Cardboard viewer?
+                  Tap <strong>VR: Cardboard</strong> (or press <kbd>V</kbd>) anytime to toggle classic
+                  side-by-side stereo rendering with dual reticles.
+                </p>
+              </div>
+            </article>
+
+            <article class="preview-card preview-card-featured">
+              <div class="preview-media">
+                <img src="/previews/creeper.webp" alt="Creeper Escape mode showing blocky green Creepers chasing down the city sidewalk" loading="lazy" />
+                <span class="tag tag-green">NEW MODE</span>
+              </div>
+              <div class="preview-body">
+                <h3>Creeper Escape</h3>
+                <p>
+                  Slow-moving blocky Creepers are closing in behind you! Auto-walk between progressively
+                  busier intersections while pressing the button, waiting for WALK, and checking
+                  Left–Right–Left. Skip a safety step and a <strong>Creeper Car</strong> ambushes you!
+                </p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section id="install-app" class="section section-alt">
+        <div class="wrap">
+          <div class="section-head">
+            <div class="eyebrow">Fullscreen Mobile Experience</div>
+            <h2>Add Crosswalk VR to Your Home Screen</h2>
+            <p>
+              Crosswalk VR is built as an installable Progressive Web App (PWA). Save it to your
+              phone’s home screen in 10 seconds to launch it fullscreen like a native app — with full
+              gyroscope head tracking enabled over HTTPS.
+            </p>
+          </div>
+
+          <div class="install-box">
+            <div class="install-tabs" role="tablist" aria-label="Choose your phone platform">
+              <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-platform="ios" id="tab-ios">
+                iPhone &amp; iPad (Safari)
+              </button>
+              <button type="button" class="tab-btn" role="tab" aria-selected="false" data-platform="android" id="tab-android">
+                Android (Chrome)
+              </button>
+              <button type="button" class="btn btn-primary btn-sm" id="pwa-install-btn" hidden>
+                Install App Now
+              </button>
+            </div>
+
+            <div class="install-panel" id="panel-ios" role="tabpanel" aria-labelledby="tab-ios">
+              <ol class="steps-grid">
+                <li>
+                  <span class="step-num">1</span>
+                  <h4>Open in Safari</h4>
+                  <p>
+                    Visit <strong>crosswalk.baffico.me</strong> (or tap <a href="/game"><strong>/game</strong></a> first) in
+                    Apple’s <strong>Safari</strong> browser on your iPhone or iPad.
+                  </p>
+                </li>
+                <li>
+                  <span class="step-num">2</span>
+                  <h4>Tap the Share Button</h4>
+                  <p>
+                    Tap the <strong>Share</strong> icon (square with an upward arrow) in the bottom toolbar, then
+                    scroll down the share sheet.
+                  </p>
+                </li>
+                <li>
+                  <span class="step-num">3</span>
+                  <h4>Tap “Add to Home Screen”</h4>
+                  <p>
+                    Tap <strong>Add to Home Screen</strong> → <strong>Add</strong>. The Crosswalk VR icon appears on your
+                    home screen and launches directly into fullscreen gameplay!
+                  </p>
+                </li>
+              </ol>
+            </div>
+
+            <div class="install-panel" id="panel-android" role="tabpanel" aria-labelledby="tab-android" hidden>
+              <ol class="steps-grid">
+                <li>
+                  <span class="step-num">1</span>
+                  <h4>Open in Chrome</h4>
+                  <p>
+                    Visit <strong>crosswalk.baffico.me</strong> in <strong>Google Chrome</strong> on your Android phone.
+                  </p>
+                </li>
+                <li>
+                  <span class="step-num">2</span>
+                  <h4>Open the Menu</h4>
+                  <p>
+                    Tap the <strong>⋮</strong> three-dot menu in the top-right corner of Chrome and select
+                    <strong>Add to Home screen</strong> or <strong>Install app</strong>.
+                  </p>
+                </li>
+                <li>
+                  <span class="step-num">3</span>
+                  <h4>Confirm &amp; Launch</h4>
+                  <p>
+                    Tap <strong>Install</strong> (or <strong>Add</strong>). Launch the Crosswalk VR icon from your app
+                    drawer or home screen for fullscreen gameplay without browser bars!
+                  </p>
+                </li>
+              </ol>
+            </div>
+
+            <div class="gyro-tip">
+              <strong>Pro Tip for Phones &amp; Cardboard:</strong>
+              Once inside the game, tap <strong>Enable Gyro</strong> in the top-right toolbar to look around by
+              turning your phone. Tap <strong>Recenter</strong> anytime to align forward, or tap
+              <strong>VR: OFF</strong> to switch into Google Cardboard stereo mode.
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section id="controls" class="section">
+        <div class="wrap">
+          <div class="controls-grid">
+            <div class="control-card">
+              <div class="eyebrow">Mobile &amp; Tablet</div>
+              <h3>Touch &amp; Gyroscope</h3>
+              <ul>
+                <li><strong>Look around:</strong> Tap <em>Enable Gyro</em> to tilt/turn your phone, or drag anywhere on screen</li>
+                <li><strong>Interact / Cross:</strong> Tap the screen or the bottom action button</li>
+                <li><strong>Creeper Escape:</strong> Auto-walks between decision spots — tap <em>◀ Look Left</em> / <em>Look Right ▶</em> or move your phone to check traffic</li>
+                <li><strong>Cardboard Headset:</strong> Toggle <em>VR: Cardboard</em> in the top-right bar</li>
+              </ul>
+            </div>
+            <div class="control-card">
+              <div class="eyebrow">Desktop &amp; Laptop</div>
+              <h3>Mouse &amp; Keyboard</h3>
+              <ul>
+                <li><strong>Look around:</strong> Click &amp; drag, press <kbd>L</kbd> for Pointer Lock mouse-look, or use <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> / Arrow keys</li>
+                <li><strong>Interact / Cross:</strong> Click or press <kbd>Space</kbd> / <kbd>Enter</kbd></li>
+                <li><strong>Quick toggles:</strong> <kbd>V</kbd> toggles Cardboard VR · <kbd>R</kbd> recenters view · <kbd>Esc</kbd> pauses &amp; opens audio sliders</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="bottom-cta">
+            <h2>Ready to cross the street?</h2>
+            <p>Jump straight into all 25 original Unity scenarios and Creeper Escape — zero download needed.</p>
+            <a href="/game" class="btn btn-primary btn-lg">Play Crosswalk VR at /game →</a>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <div class="wrap footer-inner">
+        <div>
+          <strong>Crosswalk VR</strong> · Originally built in Unity (2017) by Justin Baffico · Rebuilt in Three.js &amp; TypeScript
+        </div>
+        <div class="footer-links">
+          <a href="/game">Play Game</a>
+          <a href="https://baffico.me">baffico.me</a>
+        </div>
+      </div>
+    </footer>
+
+    <script type="module" src="/src/landing.ts"></script>
   </body>
 </html>
