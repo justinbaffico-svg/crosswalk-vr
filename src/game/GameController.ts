@@ -90,6 +90,7 @@ export class GameController {
   private lastRunMode: PlayMode = 'skill';
   private paused = false;
   private optionsOpen = false;
+  private hudMinimal = false;
   private sceneTransitionToken = 0;
 
   // Per-scenario runtime state
@@ -189,6 +190,10 @@ export class GameController {
         this.renderer.setVrEnabled(!this.renderer.isVrEnabled());
         this.syncHud();
       },
+      onToggleHudMinimal: () => {
+        this.hudMinimal = !this.hudMinimal;
+        this.syncHud();
+      },
       onToggleGyro: () => {
         void this.handleToggleGyro();
       },
@@ -276,6 +281,10 @@ export class GameController {
       },
       setVr: (on: boolean) => {
         this.renderer.setVrEnabled(on);
+        this.syncHud();
+      },
+      setHudMinimal: (on: boolean) => {
+        this.hudMinimal = on;
         this.syncHud();
       },
       setLookOffset: (yawDeg: number, pitchDeg: number) => {
@@ -712,6 +721,10 @@ export class GameController {
     } else if (e.code === 'KeyV') {
       e.preventDefault();
       this.renderer.setVrEnabled(!this.renderer.isVrEnabled());
+      this.syncHud();
+    } else if (e.code === 'KeyH') {
+      e.preventDefault();
+      this.hudMinimal = !this.hudMinimal;
       this.syncHud();
     } else if (e.code === 'KeyL' && this.headTracker.getMode() === 'mouse') {
       e.preventDefault();
@@ -1304,6 +1317,7 @@ export class GameController {
       progressPercent: this.progressPercent,
       saved: this.progress.loadProgress(),
       vrEnabled: this.renderer.isVrEnabled(),
+      hudMinimal: this.hudMinimal,
       lookMode: this.headTracker.getMode(),
       gyroSupported: this.headTracker.isGyroSupported(),
       gyroNeedsPermission: this.headTracker.needsGyroPermission(),

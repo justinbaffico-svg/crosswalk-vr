@@ -6,7 +6,23 @@ const skills = [
   'Look Left, Right, Left', 'Avoid Traffic',
 ];
 
-const eye = '<div class="eye"><div class="ring"></div><span class="target"></span></div>';
+const eye = `
+  <div class="eye">
+    <div class="vr-hud vr-top" hidden>
+      <div class="vr-row"><strong class="vr-obj"></strong><b class="vr-step"></b></div>
+      <div class="meter"><div class="vr-prog"></div></div>
+    </div>
+    <div class="ring"></div>
+    <span class="target"></span>
+    <div class="vr-hud vr-bottom" hidden>
+      <span class="vr-status"></span>
+    </div>
+    <div class="vr-fail" hidden>
+      <strong>!</strong>
+      <b class="vr-fail-text"></b>
+    </div>
+  </div>`;
+
 const icon = (path: string) =>
   `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>`;
 
@@ -46,7 +62,13 @@ const template = `
     </section>
     <section id="playing" class="screen" hidden>
       <div id="gaze">${eye}${eye}</div>
-      <header>
+      <div id="vr-bar" hidden>
+        <button id="vr-exit" class="tool tool-mini">Exit VR</button>
+        <button id="vr-hud-toggle" class="tool tool-mini">HUD</button>
+        <button id="vr-recenter" class="tool tool-mini">Recenter</button>
+      </div>
+      <button id="hud-restore" class="tool tool-mini" hidden title="Show HUD (H)">Show HUD</button>
+      <header id="play-header">
         <div class="objective">
           <strong id="objective"></strong><b id="step"></b>
           <span id="hint"></span>
@@ -58,6 +80,10 @@ const template = `
             ${icon('M2 6h20v12h-6l-3-4h-2l-3 4H2zM6 11h2m8 0h2')}
             <span id="vr-label"></span>
           </button>
+          <button id="hud-toggle" class="tool" title="Hide HUD for clean gyro view (H)">
+            ${icon('M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12zm10-2.5a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z')}
+            <span>Hide HUD</span>
+          </button>
           <button id="recenter" class="tool" aria-label="Recenter" title="Recenter">
             ${icon('M12 2v5m0 10v5M2 12h5m10 0h5M12 4a8 8 0 1 0 .01 0')}
             <span>Recenter</span>
@@ -67,6 +93,7 @@ const template = `
           </button>
         </nav>
       </header>
+      <div id="toast" role="status" hidden></div>
       <div id="signal" hidden>Watch the crossing signal</div>
       <div id="scan" hidden>
         <div><b id="left1">Left</b> → <b id="right">Right</b> → <b id="left2">Left</b>
@@ -75,27 +102,23 @@ const template = `
         <div class="meter"><div id="timer"></div></div>
       </div>
       <div id="creeper-hud" hidden>
-        <div class="creeper-top">
-          <span id="creeper-blocks">Cleared: 0</span>
-          <div class="creeper-meter-wrap">
-            <span>Creepers</span>
-            <div class="creeper-meter"><div id="creeper-danger-bar"></div></div>
-            <span id="creeper-dist">24m</span>
+        <div class="creeper-bar">
+          <span id="creeper-blocks">0</span>
+          <div class="creeper-meter"><div id="creeper-danger-bar"></div></div>
+          <span id="creeper-dist">34m</span>
+          <div class="creeper-steps">
+            <span id="cs-btn" class="creeper-step">Btn</span>
+            <span id="cs-light" class="creeper-step">Walk</span>
+            <span id="cs-look" class="creeper-step">L·R·L</span>
+            <span id="cs-cross" class="creeper-step">Go</span>
           </div>
         </div>
-        <div class="creeper-steps">
-          <div id="cs-btn" class="creeper-step">1. Press Button</div>
-          <div id="cs-light" class="creeper-step">2. Walk Light</div>
-          <div id="cs-look" class="creeper-step">3. Look L·R·L</div>
-          <div id="cs-cross" class="creeper-step">4. Cross Safe</div>
-        </div>
         <div class="creeper-controls">
-          <button id="creeper-left" class="creeper-glance">◀ Look Left</button>
-          <button id="creeper-act" class="creeper-action">Auto-Walking…</button>
-          <button id="creeper-right" class="creeper-glance">Look Right ▶</button>
+          <button id="creeper-left" class="creeper-glance">◀ Left</button>
+          <button id="creeper-act" class="creeper-action">Auto-Walk</button>
+          <button id="creeper-right" class="creeper-glance">Right ▶</button>
         </div>
       </div>
-      <div id="toast" role="status" hidden></div>
       <button class="tool" id="act">Tap / Space to Act</button>
       <div id="failure" role="alert" hidden>
         <strong>!</strong><b id="fail-text"></b><span id="fail-sub">Resetting...</span>
@@ -146,6 +169,14 @@ function setClass(node: HTMLElement, cls: string) {
 export class HudOverlay {
   private readonly nodes: Record<string, HTMLElement> = {};
   private readonly targets: NodeListOf<HTMLElement>;
+  private readonly vrTops: NodeListOf<HTMLElement>;
+  private readonly vrObjs: NodeListOf<HTMLElement>;
+  private readonly vrSteps: NodeListOf<HTMLElement>;
+  private readonly vrProgs: NodeListOf<HTMLElement>;
+  private readonly vrBottoms: NodeListOf<HTMLElement>;
+  private readonly vrStatuses: NodeListOf<HTMLElement>;
+  private readonly vrFails: NodeListOf<HTMLElement>;
+  private readonly vrFailTexts: NodeListOf<HTMLElement>;
   private screen: AppScreen = 'loading';
   private previousFocus: HTMLElement | null = null;
 
@@ -154,6 +185,14 @@ export class HudOverlay {
     const el = this.nodes;
     for (const node of root.querySelectorAll<HTMLElement>('[id]')) el[node.id] = node;
     this.targets = root.querySelectorAll('.target');
+    this.vrTops = root.querySelectorAll('.vr-top');
+    this.vrObjs = root.querySelectorAll('.vr-obj');
+    this.vrSteps = root.querySelectorAll('.vr-step');
+    this.vrProgs = root.querySelectorAll('.vr-prog');
+    this.vrBottoms = root.querySelectorAll('.vr-bottom');
+    this.vrStatuses = root.querySelectorAll('.vr-status');
+    this.vrFails = root.querySelectorAll('.vr-fail');
+    this.vrFailTexts = root.querySelectorAll('.vr-fail-text');
 
     // Only interactive surfaces receive pointer events during play.
     for (const type of ['click', 'dblclick', 'pointerdown', 'pointerup', 'mousedown', 'mouseup',
@@ -176,6 +215,11 @@ export class HudOverlay {
       'mode-back': callbacks.onBackToModeSelect,
       gyro: callbacks.onToggleGyro,
       vr: callbacks.onToggleVr,
+      'vr-exit': callbacks.onToggleVr,
+      'vr-hud-toggle': callbacks.onToggleHudMinimal,
+      'vr-recenter': callbacks.onRecenter,
+      'hud-toggle': callbacks.onToggleHudMinimal,
+      'hud-restore': callbacks.onToggleHudMinimal,
       recenter: callbacks.onRecenter,
       pause: callbacks.onTogglePause,
       act: callbacks.onActionTrigger,
@@ -273,21 +317,68 @@ export class HudOverlay {
     if (mute.checked !== audio.muted) mute.checked = audio.muted;
   }
 
+  private buildStereoStatusLine(state: HudState): string {
+    const { level4Scan: scan, creeper, feedbackBanner } = state;
+    if (creeper) {
+      const d = `${Math.max(0, Math.round(creeper.creeperDistance))}m`;
+      const step =
+        creeper.phase === 'auto_walk'
+          ? 'Walking to crosswalk…'
+          : creeper.phase === 'find_crosswalk'
+            ? 'Aim at crosswalk & tap'
+            : creeper.phase === 'crossing'
+              ? 'Crossing!'
+              : !creeper.buttonPressed
+                ? 'Press button (Tap)'
+                : !creeper.walkLightOn
+                  ? `Wait for WALK (${creeper.lightCountdown.toFixed(1)}s)`
+                  : creeper.lookStage !== 'done'
+                    ? creeper.lookStage === 'none'
+                      ? 'Look LEFT → Right → Left'
+                      : creeper.lookStage === 'left1'
+                        ? 'Look RIGHT → Left'
+                        : 'Look LEFT again!'
+                    : 'ALL CLEAR — Tap to Cross!';
+      return `Creepers ${d} · ${step}`;
+    }
+    if (scan) {
+      const rem = scan.active ? Math.max(0, scan.timeRemaining) : scan.maxTime;
+      const tag =
+        scan.stage === 'done'
+          ? 'L → R → L ✓'
+          : scan.stage === 'left1'
+            ? 'Look LEFT → Right → Left'
+            : scan.stage === 'right'
+              ? `Look RIGHT → Left (${rem.toFixed(1)}s)`
+              : `Look LEFT again (${rem.toFixed(1)}s)`;
+      return tag;
+    }
+    if (state.skill === 3 && state.crossLightWalk !== null) {
+      return state.crossLightWalk ? 'WALK light ON — Tap to cross!' : 'Watch the crossing signal';
+    }
+    return feedbackBanner ? feedbackBanner.text : '';
+  }
+
   private updatePlay(state: HudState) {
     const el = this.nodes;
-    const { vrEnabled, reticleHover, level4Scan: scan, creeper, feedbackBanner, failBanner } = state;
+    const { vrEnabled, hudMinimal, reticleHover, level4Scan: scan, creeper, feedbackBanner, failBanner } = state;
     const isCreeper = !!creeper;
+    const showMonoHud = !vrEnabled && !hudMinimal;
 
     el.playing.classList.toggle('creeper-mode', isCreeper);
+    el.playing.classList.toggle('minimal-hud', hudMinimal);
+
+    const stepLabel = isCreeper ? `Cleared ${creeper.intersectionsCleared}` : `${state.stepIndex} / ${state.stepTotal}`;
     label(el.objective, state.objectiveTitle);
     label(el.hint, state.objectiveHint);
-    label(
-      el.step,
-      isCreeper
-        ? `Best: ${creeper.bestIntersections}`
-        : `${state.stepIndex} / ${state.stepTotal}`,
-    );
+    label(el.step, stepLabel);
     fill(el.progress, state.progressPercent);
+
+    // Top bar & minimal HUD restore button
+    show(el['play-header'], showMonoHud);
+    show(el['hud-restore'], !vrEnabled && hudMinimal);
+    show(el['vr-bar'], vrEnabled);
+    label(el['vr-hud-toggle'], hudMinimal ? 'Show HUD' : 'Hide HUD');
 
     const gyro = state.lookMode === 'gyro';
     const canEnable = state.gyroSupported || state.gyroNeedsPermission;
@@ -299,13 +390,27 @@ export class HudOverlay {
       }
     }
     label(el['vr-label'], vrEnabled ? 'VR: Cardboard' : 'VR: OFF');
-    el.gaze.classList.toggle('stereo', vrEnabled);
-    el.gaze.classList.toggle('hover', reticleHover);
-    for (const target of this.targets) label(target, reticleHover ? state.reticleLabel : '');
 
-    show(el.act, !isCreeper && state.skill !== 4 && !state.pointerLocked && !failBanner);
-    show(el.signal, !isCreeper && state.skill === 3 && state.crossLightWalk !== null);
-    show(el.scan, !isCreeper && !!scan);
+    // Gaze reticle & synchronized split-view Cardboard Stereo HUD!
+    el.gaze.classList.toggle('stereo', vrEnabled);
+    el.gaze.classList.toggle('hover', reticleHover && !failBanner);
+    for (const target of this.targets) label(target, reticleHover && !failBanner ? state.reticleLabel : '');
+
+    const showVrPanels = vrEnabled && !hudMinimal && !failBanner;
+    const vrStatusText = vrEnabled ? this.buildStereoStatusLine(state) : '';
+    for (const node of this.vrTops) show(node, showVrPanels);
+    for (const node of this.vrObjs) label(node, state.objectiveTitle);
+    for (const node of this.vrSteps) label(node, stepLabel);
+    for (const node of this.vrProgs) fill(node, state.progressPercent);
+    for (const node of this.vrBottoms) show(node, showVrPanels && vrStatusText.length > 0);
+    for (const node of this.vrStatuses) label(node, vrStatusText);
+    for (const node of this.vrFails) show(node, vrEnabled && !!failBanner);
+    for (const node of this.vrFailTexts) label(node, failBanner ? failBanner.replace(/[.!]*$/, '!') : '');
+
+    // Mono-only gameplay widgets (hidden in Cardboard VR or Minimal HUD mode)
+    show(el.act, showMonoHud && !isCreeper && state.skill !== 4 && !state.pointerLocked && !failBanner);
+    show(el.signal, showMonoHud && !isCreeper && state.skill === 3 && state.crossLightWalk !== null);
+    show(el.scan, showMonoHud && !isCreeper && !!scan);
     if (scan) {
       const stages = ['left1', 'right', 'left2', 'done'];
       const index = stages.indexOf(scan.stage);
@@ -319,9 +424,10 @@ export class HudOverlay {
       fill(el.timer, 100 * remaining / scan.maxTime);
     }
 
-    show(el['creeper-hud'], isCreeper && !failBanner);
+    // Compact Creeper Escape HUD (hidden in Cardboard VR or Minimal HUD mode!)
+    show(el['creeper-hud'], showMonoHud && isCreeper && !failBanner);
     if (creeper) {
-      label(el['creeper-blocks'], `Intersections: ${creeper.intersectionsCleared}`);
+      label(el['creeper-blocks'], `#${creeper.intersectionsCleared}`);
       label(el['creeper-dist'], `${Math.max(0, Math.round(creeper.creeperDistance))}m`);
       el['creeper-dist'].classList.toggle('danger', creeper.creeperDanger > 0.65);
       fill(el['creeper-danger-bar'], Math.max(6, creeper.creeperDanger * 100));
@@ -334,10 +440,10 @@ export class HudOverlay {
       label(
         el['cs-light'],
         creeper.walkLightOn
-          ? '2. WALK ✓'
+          ? 'Walk ✓'
           : creeper.buttonPressed && creeper.lightCountdown > 0
-            ? `2. Wait ${creeper.lightCountdown.toFixed(1)}s`
-            : '2. Walk Light',
+            ? `${creeper.lightCountdown.toFixed(1)}s`
+            : 'Walk',
       );
       setClass(
         el['cs-light'],
@@ -345,12 +451,12 @@ export class HudOverlay {
       );
 
       const lookText = creeper.lookStage === 'done'
-        ? '3. L·R·L ✓'
+        ? 'L·R·L ✓'
         : creeper.lookStage === 'right'
-          ? '3. Look LEFT!'
+          ? 'Left!'
           : creeper.lookStage === 'left1'
-            ? '3. Look RIGHT!'
-            : '3. Look L·R·L';
+            ? 'Right!'
+            : 'L·R·L';
       label(el['cs-look'], lookText);
       setClass(
         el['cs-look'],
@@ -368,43 +474,45 @@ export class HudOverlay {
 
       const actBtn = el['creeper-act'];
       if (creeper.phase === 'auto_walk') {
-        label(actBtn, 'AUTO-WALKING…');
+        label(actBtn, 'Auto-Walking…');
         setClass(actBtn, 'creeper-action');
         actBtn.toggleAttribute('disabled', true);
       } else if (creeper.phase === 'find_crosswalk') {
-        label(actBtn, 'TAP CROSSWALK (Click / Space)');
+        label(actBtn, 'Tap Crosswalk');
         setClass(actBtn, 'creeper-action warn-btn');
         actBtn.toggleAttribute('disabled', false);
       } else if (creeper.phase === 'crossing') {
-        label(actBtn, 'CROSSING…');
+        label(actBtn, 'Crossing…');
         setClass(actBtn, 'creeper-action');
         actBtn.toggleAttribute('disabled', true);
       } else if (!creeper.buttonPressed) {
-        label(actBtn, 'PRESS BUTTON (Click / Space)');
+        label(actBtn, 'Press Button');
         setClass(actBtn, 'creeper-action warn-btn');
         actBtn.toggleAttribute('disabled', false);
       } else if (creeper.canCrossNow) {
-        label(actBtn, 'CROSS NOW! (Click / Space)');
+        label(actBtn, 'Cross Now!');
         setClass(actBtn, 'creeper-action');
         actBtn.toggleAttribute('disabled', false);
       } else if (!creeper.walkLightOn) {
-        label(actBtn, 'WAIT FOR WALK (or Risk It!)');
+        label(actBtn, 'Wait for Walk');
         setClass(actBtn, 'creeper-action danger-btn');
         actBtn.toggleAttribute('disabled', false);
       } else {
-        label(actBtn, 'LOOK L·R·L FIRST (or Risk It!)');
+        label(actBtn, 'Look L·R·L');
         setClass(actBtn, 'creeper-action danger-btn');
         actBtn.toggleAttribute('disabled', false);
       }
     }
 
-    show(el.gaze, !failBanner);
-    show(el.failure, !!failBanner);
+    // Gaze stays visible in VR even on fail (since .vr-fail lives inside .eye); mono hides gaze on fail
+    show(el.gaze, vrEnabled || !failBanner);
+    show(el.failure, !vrEnabled && !!failBanner);
     if (failBanner) {
       label(el['fail-text'], failBanner.replace(/[.!]*$/, '!'));
       label(el['fail-sub'], isCreeper ? 'Game Over…' : 'Resetting...');
     }
-    show(el.toast, !!feedbackBanner && !failBanner);
+    // Subtle top-tucked toast (never blocks the middle of the screen; hidden in minimal HUD or VR)
+    show(el.toast, showMonoHud && !!feedbackBanner && !failBanner);
     if (feedbackBanner) {
       label(el.toast, feedbackBanner.text);
       if (el.toast.className !== feedbackBanner.kind) el.toast.className = feedbackBanner.kind;

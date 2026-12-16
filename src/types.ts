@@ -204,6 +204,7 @@ export interface HudState {
   progressPercent: number; // 0..100
   saved: SavedProgress;
   vrEnabled: boolean;
+  hudMinimal: boolean; // hide HUD panels for clean immersive gyro/VR play
   lookMode: LookMode;
   gyroSupported: boolean;
   gyroNeedsPermission: boolean;
@@ -239,6 +240,7 @@ export interface HudCallbacks {
   onBackToMain: () => void;
   onBackToModeSelect: () => void;
   onToggleVr: () => void;
+  onToggleHudMinimal: () => void;
   onToggleGyro: () => void;
   onRecenter: () => void;
   onTogglePause: () => void;
